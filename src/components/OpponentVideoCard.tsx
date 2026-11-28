@@ -8,7 +8,7 @@ interface OpponentVideoCardProps {
   remoteStream: MediaStream | null;
   localStream: MediaStream | null;
   mySide: PieceColor | 'spectator' | null;
-  showCameras?: boolean;   // false in a voice duel: names, turn and actions only, no webcams
+  showCameras?: boolean;   // false in a voice duel: a voice call, no webcams
   currentTurn: PieceColor;
   isMyTurn: boolean;
   isInCheck: boolean;
@@ -187,12 +187,12 @@ export const OpponentVideoCard: React.FC<OpponentVideoCardProps> = ({
               <span className="text-[10px] font-cinzel uppercase tracking-wider text-[#821e25] bg-[#821e25]/10 border border-[#7d481b]/40 px-2 py-0.5 rounded font-bold">
                 {opponentSide === 'w' ? 'White' : 'Black'}
               </span>
-              {showCameras && hasRemoteVideo && (
+              {(showCameras ? hasRemoteVideo : !!remoteStream) && (
                 <button
                   type="button"
                   onClick={toggleOpponentAudio}
                   className={isOpponentMuted ? ICON_BUTTON_OFF : ICON_BUTTON}
-                  title={isOpponentMuted ? 'Unmute Opponent Audio' : 'Mute Opponent Audio'}
+                  title={isOpponentMuted ? (autoplayBlocked ? 'Tap to hear your rival' : 'Unmute Opponent Audio') : 'Mute Opponent Audio'}
                 >
                   {isOpponentMuted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
                 </button>
@@ -288,7 +288,6 @@ export const OpponentVideoCard: React.FC<OpponentVideoCardProps> = ({
               <span className="text-[10px] font-cinzel uppercase tracking-wider text-[#821e25] bg-[#821e25]/10 border border-[#7d481b]/40 px-2 py-0.5 rounded font-bold">
                 {mySide === 'w' ? 'White' : 'Black'}
               </span>
-              {showCameras && <>
               <button
                 type="button"
                 onClick={toggleLocalMic}
@@ -297,6 +296,7 @@ export const OpponentVideoCard: React.FC<OpponentVideoCardProps> = ({
               >
                 {isMicMuted ? <MicOff className="w-3.5 h-3.5" /> : <Mic className="w-3.5 h-3.5" />}
               </button>
+              {showCameras && (
               <button
                 type="button"
                 onClick={toggleLocalVideo}
@@ -305,7 +305,7 @@ export const OpponentVideoCard: React.FC<OpponentVideoCardProps> = ({
               >
                 {isVideoOff ? <VideoOff className="w-3.5 h-3.5" /> : <Video className="w-3.5 h-3.5" />}
               </button>
-              </>}
+              )}
             </div>
           </div>
 

@@ -183,11 +183,33 @@ class MultiplayerService {
   }
 
   public async ensureLocalMedia(): Promise<MediaStream | null> {
-    // A voice duel shares no camera or mic: the rival's voice from the speakers would reach our own speech commands
-    if (this.lastJoinParams?.controlMode === 'voice') return null;
     if (this.localStream) return this.localStream;
     if (this.mediaPromise) return this.mediaPromise;
+    // A voice duel is a voice call: the mic only, no camera
+    if (this.lastJoinParams?.controlMode === 'voice') return this.initVoiceMedia();
     return this.initLocalMedia();
+  }
+
+  /** The mic alone, with echo cancellation, so the rival's voice from the speakers is not sent back or heard as a command. */
+  private initVoiceMedia(): Promise<MediaStream | null> {
+    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) return Promise.resolve(null);
+    this.mediaPromise = (async () => {
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+        });
+        this.localStream = stream;
+        this.callbacks.onLocalStream?.(stream);
+        this.attachLocalTracksToPC(stream);
+        return stream;
+      } catch (err) {
+        console.warn('[Multiplayer] No microphone for the voice call:', err);
+        return null;
+      } finally {
+        this.mediaPromise = null;
+      }
+    })();
+    return this.mediaPromise;
   }
 
   /**

@@ -568,6 +568,9 @@ export default function App() {
       },
       onLocalStream: (stream) => {
         setLocalStream(stream);
+        // A voice call's mic (no camera) also feeds the speech commands, echo-cancelled against the rival's voice
+        const callMic = stream.getVideoTracks().length === 0 ? stream.getAudioTracks()[0] : null;
+        if (callMic) voiceControl.setInputTrack(callMic);
       },
       onOpponentMediaState: (data) => {
         setMultiplayerState((prev) => ({
@@ -683,6 +686,7 @@ export default function App() {
   const handleSetGameMode = (mode: GameMode) => {
     if (mode !== 'online' && gameMode === 'online') {
       multiplayer.leaveRoom();
+      voiceControl.setInputTrack(null);
       setRemoteStream(null);
       setLocalStream(null);
       setMultiplayerState((prev) => ({
@@ -1086,19 +1090,26 @@ export default function App() {
             interimTranscript: '',
           }));
 
-          // Smoothly animate the piece in 3D motion
-          voiceMoveInFlightRef.current = true;
-          if (voiceMoveInFlightTimerRef.current) clearTimeout(voiceMoveInFlightTimerRef.current);
-          voiceMoveInFlightTimerRef.current = setTimeout(() => { voiceMoveInFlightRef.current = false; }, 3000);   // in case the animation is cancelled
-          sceneManagerRef.current.animateAutonomousMove(from, to, promoPiece, () => {
-            executeMove(from, to, promoPiece, true);
+          // Smoothly animate the piece in 3D motion. The move is played when it lands, or after 1.5 s if the
+          // animation never finishes (cancelled by a duel sync, or a paused tab), so a heard move is never lost
+          let landed = false;
+          const land = (animated: boolean) => {
+            if (landed) return;
+            landed = true;
+            if (voiceMoveInFlightTimerRef.current) clearTimeout(voiceMoveInFlightTimerRef.current);
+            if (!animated) sceneManagerRef.current?.cancelOngoingAnimations();
+            executeMove(from, to, promoPiece, animated);
             voiceMoveInFlightRef.current = false;
             setVoiceState((prev) => ({
               ...prev,
               lastFeedback: moveLabel,
               feedbackType: 'success',
             }));
-          });
+          };
+          voiceMoveInFlightRef.current = true;
+          if (voiceMoveInFlightTimerRef.current) clearTimeout(voiceMoveInFlightTimerRef.current);
+          voiceMoveInFlightTimerRef.current = setTimeout(() => land(false), 1500);
+          sceneManagerRef.current.animateAutonomousMove(from, to, promoPiece, () => land(true));
         } else {
           const success = executeMove(from, to, promoPiece, false);
           if (success) {

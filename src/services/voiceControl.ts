@@ -158,6 +158,15 @@ class VoiceControlService {
   private choiceFragment: { moves: any[]; at: number } | null = null;   // asked "Which knight: B1 or F3?", waiting for one of them
   private proposal: { move: any; at: number } | null = null;           // asked "Did you mean King to E2?", waiting for yes or no
   private speakToken = 0;
+  private hasLiveProvider = false;
+  private recycleRequestedAt = 0;
+  /** The last 80 listening events, newest last; readable in the console as __shatranjVoiceControl.debugLog */
+  public debugLog: string[] = [];
+  private logEvent(what: string) {
+    const t = new Date();
+    this.debugLog.push(`${t.toLocaleTimeString()}.${String(t.getMilliseconds()).padStart(3, '0')} ${what}`);
+    if (this.debugLog.length > 80) this.debugLog.shift();
+  }
 
   constructor() {
     this.checkSupport();
@@ -217,6 +226,7 @@ class VoiceControlService {
 
   public setLegalMovesProvider(provider: () => ReturnType<Chess['moves']> | null) {
     this.boundGetLegalMoves = provider;
+    this.hasLiveProvider = true;
   }
 
   /** Lets refusals explain themselves when the player is in check. */
@@ -245,9 +255,11 @@ class VoiceControlService {
     }
 
     this.shouldBeActive = true;
-    if (getLegalChessMoves) {
+    // The app keeps a live provider current (setLegalMovesProvider); a closure passed here may be from an older render
+    if (getLegalChessMoves && !this.hasLiveProvider) {
       this.boundGetLegalMoves = getLegalChessMoves;
     }
+    this.logEvent('listen on');
 
     if (this.isFirstActivation) {
       this.triggerFeedback('Microphone listening. Say your move (e.g. "Bishop to C4" or "Queen to F4")', 'info');
@@ -276,6 +288,20 @@ class VoiceControlService {
         return;
       }
 
+      // Asked to end but the browser never confirmed it, or a session that is neither starting nor running
+      // (an error without an end): drop it and start a fresh one, so listening can never stay stuck
+      const now = Date.now();
+      const endNeverCame = this.recycleRequestedAt > 0 && now - this.recycleRequestedAt > 2500;
+      const halfDead = !!this.recognition && !this.isListening && !this.isStarting && !this.restartTimer && now - this.lastAudioEventTime > 2500;
+      if (this.recognition && (endNeverCame || halfDead)) {
+        this.logEvent(endNeverCame ? 'reset: end never came' : 'reset: session half-dead');
+        this.isListening = false;
+        this.isStarting = false;
+        this.recycleRequestedAt = 0;
+        this.createAndStartRecognition();   // detaches and aborts the old session first
+        return;
+      }
+
       // A session that has gone silent for long may have died without telling us: recycle it (a ~0.1 s gap)
       if (this.isListening && this.recognition && Date.now() - this.lastAudioEventTime > 15000) {
         this.recycleRecognition();
@@ -293,6 +319,8 @@ class VoiceControlService {
   private recycleRecognition() {
     const rec = this.recognition;
     if (!rec) return;
+    this.recycleRequestedAt = Date.now();
+    this.logEvent('recycle');
     try { rec.abort(); } catch {
       this.recognition = null;
       this.isListening = false;
@@ -354,6 +382,7 @@ class VoiceControlService {
 
       rec.onstart = () => {
         recordActivity();
+        this.logEvent('started');
         this.handledResultIndex = -1;   // result indices restart with every session
         this.handledText = '';
         this.interimCandidate = null;
@@ -372,6 +401,8 @@ class VoiceControlService {
 
       rec.onresult = (event: any) => {
         recordActivity();
+        const last = event.results?.[event.results.length - 1];
+        this.logEvent(`heard${last?.isFinal ? ' (final)' : ''}: ${last?.[0]?.transcript ?? ''}`);
         this.consecutiveErrors = 0;
 
         let interim = '';
@@ -431,6 +462,8 @@ class VoiceControlService {
 
       rec.onerror = (event: any) => {
         recordActivity();
+        this.logEvent(`error: ${event.error}`);
+        if (!this.recycleRequestedAt) this.recycleRequestedAt = Date.now();   // an error is followed by an end; if none comes, the watchdog resets
         this.isStarting = false;
 
         // Normal browser timeouts: no-speech and aborted are expected, non-fatal events
@@ -478,6 +511,8 @@ class VoiceControlService {
 
       rec.onend = () => {
         recordActivity();
+        this.recycleRequestedAt = 0;
+        this.logEvent('ended');
         this.recognition = null;
         this.isListening = false;
         this.isStarting = false;
@@ -502,6 +537,7 @@ class VoiceControlService {
 
       this.recognition = rec;
       this.lastAudioEventTime = Date.now();
+      this.logEvent('start requested');
       const track = !this.inputTrackFailed && this.inputTrack?.readyState === 'live' ? this.inputTrack : null;
       this.startedWithTrack = false;
       if (track) {
@@ -641,6 +677,7 @@ class VoiceControlService {
   }
 
   public stopListening() {
+    this.logEvent('listen off');
     this.clearInterimTimer();
     this.interimCandidate = null;
     this.pendingCommand = null;

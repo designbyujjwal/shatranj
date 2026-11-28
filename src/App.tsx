@@ -588,9 +588,6 @@ export default function App() {
       },
       onLocalStream: (stream) => {
         setLocalStream(stream);
-        // A voice call's mic (no camera) also feeds the speech commands, echo-cancelled against the rival's voice
-        const callMic = stream.getVideoTracks().length === 0 ? stream.getAudioTracks()[0] : null;
-        if (callMic) voiceControl.setInputTrack(callMic);
       },
       onOpponentMediaState: (data) => {
         setMultiplayerState((prev) => ({
@@ -706,7 +703,6 @@ export default function App() {
   const handleSetGameMode = (mode: GameMode) => {
     if (mode !== 'online' && gameMode === 'online') {
       multiplayer.leaveRoom();
-      voiceControl.setInputTrack(null);
       setRemoteStream(null);
       setLocalStream(null);
       setMultiplayerState((prev) => ({

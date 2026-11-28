@@ -133,13 +133,8 @@ class VoiceControlService {
   // Any other unfinished phrase that stops changing this long is taken as said, so an unclear one gets its question quickly
   private static readonly INTERIM_STALL_MS = 900;
   private lastUnclearAskAt = 0;
-  // In a voice call, recognition listens to the call's echo-cancelled mic (a copy of it, so muting the call
-  // doesn't deafen the commands). Browsers that can't take a track ignore it and use the default mic.
-  private inputTrack: MediaStreamTrack | null = null;
-  private inputTrackFailed = false;
   private rivalAsk: { onAnswer: (yes: boolean) => void; at: number } | null = null;   // "Your rival asks for a takeback…"
 
-  private startedWithTrack = false;
   private handledResultIndex = -1;   // utterances before this index (in the current session) have been acted on
   private handledText = '';          // …and this much of the utterance at handledResultIndex
   private interimTimer: any = null;
@@ -160,6 +155,7 @@ class VoiceControlService {
   private speakToken = 0;
   private hasLiveProvider = false;
   private recycleRequestedAt = 0;
+  private silentSessions = 0;
   /** The last 80 listening events, newest last; readable in the console as __shatranjVoiceControl.debugLog */
   public debugLog: string[] = [];
   private logEvent(what: string) {
@@ -203,14 +199,6 @@ class VoiceControlService {
 
   public getVoiceFeedbackEnabled(): boolean {
     return this.voiceFeedbackEnabled;
-  }
-
-  /** Listens through this mic track (or the default mic for null); the running session restarts to pick it up. */
-  public setInputTrack(track: MediaStreamTrack | null) {
-    this.inputTrack?.stop();
-    this.inputTrack = track ? track.clone() : null;
-    this.inputTrackFailed = false;
-    if (this.shouldBeActive) this.recycleRecognition();
   }
 
   /** Asks a yes/no question for the rival (a takeback, a draw); the spoken answer goes to onAnswer. */
@@ -303,7 +291,7 @@ class VoiceControlService {
       }
 
       // A session that has gone silent for long may have died without telling us: recycle it (a ~0.1 s gap)
-      if (this.isListening && this.recognition && Date.now() - this.lastAudioEventTime > 15000) {
+      if (this.isListening && this.recognition && Date.now() - this.lastAudioEventTime > 45000) {
         this.recycleRecognition();
         return;
       }
@@ -321,7 +309,8 @@ class VoiceControlService {
     if (!rec) return;
     this.recycleRequestedAt = Date.now();
     this.logEvent('recycle');
-    try { rec.abort(); } catch {
+    // A gentle stop: an instant abort followed by a quick restart can leave the browser's mic capture deaf
+    try { rec.stop(); } catch {
       this.recognition = null;
       this.isListening = false;
     }
@@ -401,6 +390,7 @@ class VoiceControlService {
 
       rec.onresult = (event: any) => {
         recordActivity();
+        this.silentSessions = 0;
         const last = event.results?.[event.results.length - 1];
         this.logEvent(`heard${last?.isFinal ? ' (final)' : ''}: ${last?.[0]?.transcript ?? ''}`);
         this.consecutiveErrors = 0;
@@ -467,13 +457,15 @@ class VoiceControlService {
         this.isStarting = false;
 
         // Normal browser timeouts: no-speech and aborted are expected, non-fatal events
-        if (event.error === 'no-speech' || event.error === 'aborted') {
+        if (event.error === 'no-speech') {
+          // Several silent sessions in a row (~8 s each): say so in the bar rather than seem to ignore the player
+          this.silentSessions++;
+          if (this.silentSessions === 4) {
+            this.triggerFeedback("I can't hear anything. Check that Chrome is using the right microphone, then say your move.", 'warning');
+          }
           return;
         }
-        // Listening through the call's mic failed: go back to the default mic
-        if (this.startedWithTrack) {
-          this.inputTrackFailed = true;
-          this.startedWithTrack = false;
+        if (event.error === 'aborted') {
           return;
         }
 
@@ -538,19 +530,7 @@ class VoiceControlService {
       this.recognition = rec;
       this.lastAudioEventTime = Date.now();
       this.logEvent('start requested');
-      const track = !this.inputTrackFailed && this.inputTrack?.readyState === 'live' ? this.inputTrack : null;
-      this.startedWithTrack = false;
-      if (track) {
-        try {
-          rec.start(track);
-          this.startedWithTrack = true;
-        } catch {
-          this.inputTrackFailed = true;
-          rec.start();
-        }
-      } else {
-        rec.start();
-      }
+      rec.start();
     } catch (err) {
       this.recognition = null;
       this.isListening = false;

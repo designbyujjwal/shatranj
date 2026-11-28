@@ -417,9 +417,14 @@ async function startServer() {
           if (room.pendingUndo) {
             const requester = room.pendingUndo.requestedBy === 'w' ? room.white : room.black;
             if (accept) {
-              // Undo move(s) on server state
-              room.chess.undo();
-              room.moves.pop();
+              // Take back the requester's own last move: one ply if the rival hasn't replied yet, two if they have
+              const plies = room.chess.turn() === room.pendingUndo.requestedBy ? 2 : 1;
+              // (a player who hasn't moved yet has nothing to take back)
+              const undoCount = room.moves.length >= plies ? plies : 0;
+              for (let i = 0; i < undoCount; i++) {
+                room.chess.undo();
+                room.moves.pop();
+              }
 
               broadcastToRoom(room, {
                 type: 'undo_executed',

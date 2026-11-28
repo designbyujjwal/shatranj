@@ -327,7 +327,7 @@ export const OpponentVideoCard: React.FC<OpponentVideoCardProps> = ({
             <button
               type="button"
               onClick={onRequestUndo}
-              disabled={!opponent || isOpponentTurn}
+              disabled={!opponent}
               className={ACTION_BUTTON}
               title="Request Takeback"
             >

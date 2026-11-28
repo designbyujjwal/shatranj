@@ -371,6 +371,19 @@ export default function App() {
       .catch(() => {});
   }, []);
 
+  // The rival's takeback or draw request, answered by button or by voice: the banner closes at once,
+  // so it can't stay stuck if the server's reply never comes
+  const answerUndo = (accept: boolean) => {
+    voiceControl.clearRivalAsk();
+    setMultiplayerState((prev) => ({ ...prev, pendingUndoFromOpponent: false }));
+    if (accept) multiplayer.acceptUndo(); else multiplayer.declineUndo();
+  };
+  const answerDraw = (accept: boolean) => {
+    voiceControl.clearRivalAsk();
+    setMultiplayerState((prev) => ({ ...prev, pendingDrawFromOpponent: false }));
+    if (accept) multiplayer.acceptDraw(); else multiplayer.declineDraw();
+  };
+
   // Synchronize Multiplayer Peer Events, Moves, WebRTC Stream & In-Game Actions
   useEffect(() => {
     multiplayer.setCallbacks({
@@ -514,6 +527,9 @@ export default function App() {
         const mySide = multiplayer.getMySide() || multiplayerState.mySide;
         if (requestedBy !== mySide) {
           setMultiplayerState((prev) => ({ ...prev, pendingUndoFromOpponent: true }));
+          if (voiceControl.getIsListening()) {
+            voiceControl.askRival('Your rival asks to take back their last move. Do you accept?', answerUndo);
+          }
         }
       },
       onUndoExecuted: (data) => {
@@ -529,6 +545,7 @@ export default function App() {
           sceneManagerRef.current.syncWithChess(chess, false);
         }
         soundEffects.playMoveSound();
+        voiceControl.clearRivalAsk();
         setMultiplayerState((prev) => ({
           ...prev,
           pendingUndoFromMe: false,
@@ -542,6 +559,9 @@ export default function App() {
         const mySide = multiplayer.getMySide() || multiplayerState.mySide;
         if (offeredBy !== mySide) {
           setMultiplayerState((prev) => ({ ...prev, pendingDrawFromOpponent: true }));
+          if (voiceControl.getIsListening()) {
+            voiceControl.askRival('Your rival offers a draw. Do you accept?', answerDraw);
+          }
         }
       },
       onDrawDeclined: () => {
@@ -1797,10 +1817,10 @@ export default function App() {
           matchStatus={multiplayerState.matchStatus}
           pendingUndoFromOpponent={multiplayerState.pendingUndoFromOpponent}
           pendingDrawFromOpponent={multiplayerState.pendingDrawFromOpponent}
-          onAcceptUndo={() => multiplayer.acceptUndo()}
-          onDeclineUndo={() => multiplayer.declineUndo()}
-          onAcceptDraw={() => multiplayer.acceptDraw()}
-          onDeclineDraw={() => multiplayer.declineDraw()}
+          onAcceptUndo={() => answerUndo(true)}
+          onDeclineUndo={() => answerUndo(false)}
+          onAcceptDraw={() => answerDraw(true)}
+          onDeclineDraw={() => answerDraw(false)}
           onResign={() => multiplayer.resign()}
           onOfferDraw={() => {
             multiplayer.offerDraw();

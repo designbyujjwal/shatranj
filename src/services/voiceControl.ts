@@ -37,6 +37,68 @@ const speechLang = () => {
   return langs.find((l) => /^en(-|$)/i.test(l || '')) || 'en-US';
 };
 
+// ---- Guessing a move from how it sounds ---------------------------------------------------------------------
+// When the words don't parse ("night 287"), every legal move is compared with what was heard, slot by slot
+// (piece, "to", file, rank), allowing for the usual mishearings listed here.
+const SAY_PIECE: Record<string, string[]> = {
+  p: ['pawn', 'pawns', 'porn', 'pond', 'pon', 'paun', 'pun', 'pan', 'palm', 'bone', 'phone', 'prawn', 'spawn'],
+  n: ['knight', 'knights', 'night', 'nights', 'nite', 'nine', '9', 'nice', 'knife', 'neat', 'nike', 'might', 'tonight', 'horse', 'n'],
+  b: ['bishop', 'bishops', 'fishop', 'shop', 'fish', 'vicious', 'mishap', 'bish'],
+  r: ['rook', 'rooks', 'rock', 'rocks', 'brook', 'crook', 'route', 'root', 'ruk', 'rookie', 'look', 'book', 'tower', 'r'],
+  q: ['queen', 'queens', 'clean', 'green', 'keen', 'quinn', 'kween', 'gwen', 'win', 'q'],
+  k: ['king', 'kings', 'kin', 'kong', 'kink', 'thing', 'k'],
+};
+const SAY_FILE: Record<string, string[]> = {
+  a: ['a', 'ay', 'eh', 'hey', 'aye', 'eight', '8', 'alpha'],
+  b: ['b', 'bee', 'be', 'pee', 'p', 'bravo'],
+  c: ['c', 'see', 'sea', 'she', 'si', 'charlie'],
+  d: ['d', 'dee', 'de', 'tea', 'delta'],
+  e: ['e', 'ee', 'he', 'echo'],
+  f: ['f', 'ef', 'eff', 'if', 'half', 'foxtrot'],
+  g: ['g', 'gee', 'jee', 'ji', 'j', 'golf'],
+  h: ['h', 'aitch', 'each', 'age', 'edge', 'etch', 'hotel'],
+};
+const SAY_RANK: Record<string, string[]> = {
+  1: ['1', 'one', 'won', 'first'], 2: ['2', 'two', 'too', 'second'], 3: ['3', 'three', 'tree', 'third'],
+  4: ['4', 'four', 'for', 'fore'], 5: ['5', 'five', 'fife'], 6: ['6', 'six', 'sex', 'sticks'],
+  7: ['7', 'seven'], 8: ['8', 'eight', 'ate'],
+};
+const SAY_TO = ['to', '2', 'too', 'two', 'takes', 'take', 'captures', 'on', 'into', 'at', 'x'];
+const FILLER = new Set(['move', 'the', 'my', 'please', 'go', 'goes', 'i', 'want', 'play', 'and', 'now', 'uh', 'um', 'okay', 'ok', 'let', "let's", 'lets', 'me', 'put', 'square']);
+
+/** A rough sound key: silent letters dropped, voiced/unvoiced pairs merged, inner vowels removed. */
+const soundKey = (w: string) => {
+  let s = w.toLowerCase().replace(/[^a-z]/g, '');
+  s = s.replace(/^kn/, 'n').replace(/^wr/, 'r').replace(/ph/g, 'f').replace(/gh/g, '').replace(/ck/g, 'k').replace(/q/g, 'k').replace(/x/g, 'ks')
+    .replace(/c(?=[eiy])/g, 's').replace(/c/g, 'k').replace(/z/g, 's').replace(/v/g, 'f').replace(/d/g, 't').replace(/b/g, 'p').replace(/g/g, 'k').replace(/j/g, 'k');
+  return (s[0] || '') + s.slice(1).replace(/[aeiouyhw]/g, '').replace(/(.)\1+/g, '$1');
+};
+const editDistance = (a: string, b: string) => {
+  const d = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array(b.length).fill(0)]);
+  for (let j = 1; j <= b.length; j++) d[0][j] = j;
+  for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++) {
+    d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+  }
+  return d[a.length][b.length];
+};
+/** 0 for a listed way of saying it, up to ~0.65 for a word that sounds close, 1 for no match. */
+const sayCost = (heard: string, ways: string[]) => {
+  if (ways.includes(heard)) return 0;
+  if (heard.length < 3) return 1;   // single letters and digits must match exactly ("b" is not "d")
+  let best = 1;
+  const hk = soundKey(heard);
+  for (const w of ways) {
+    if (w.length < 3) continue;
+    const wk = soundKey(w);
+    const ratio = editDistance(hk, wk) / Math.max(hk.length, wk.length, 1);
+    if (ratio <= 0.5) best = Math.min(best, 0.3 + 0.7 * ratio);
+  }
+  return best;
+};
+/** "Night 287" -> night 2 8 7; "92e5" -> 9 2 e 5 */
+const sayTokens = (text: string) => text.toLowerCase().replace(/[^a-z0-9'\s]/g, ' ')
+  .replace(/([a-z])(?=\d)/g, '$1 ').replace(/(\d)(?=[a-z\d])/g, '$1 ').split(/\s+/).filter(Boolean);
+
 class VoiceControlService {
   private recognition: any | null = null;
   private isListening = false;
@@ -75,6 +137,8 @@ class VoiceControlService {
   // doesn't deafen the commands). Browsers that can't take a track ignore it and use the default mic.
   private inputTrack: MediaStreamTrack | null = null;
   private inputTrackFailed = false;
+  private rivalAsk: { onAnswer: (yes: boolean) => void; at: number } | null = null;   // "Your rival asks for a takeback…"
+
   private startedWithTrack = false;
   private handledResultIndex = -1;   // utterances before this index (in the current session) have been acted on
   private handledText = '';          // …and this much of the utterance at handledResultIndex
@@ -138,6 +202,17 @@ class VoiceControlService {
     this.inputTrack = track ? track.clone() : null;
     this.inputTrackFailed = false;
     if (this.shouldBeActive) this.recycleRecognition();
+  }
+
+  /** Asks a yes/no question for the rival (a takeback, a draw); the spoken answer goes to onAnswer. */
+  public askRival(question: string, onAnswer: (yes: boolean) => void) {
+    this.rivalAsk = { onAnswer, at: Date.now() };
+    this.triggerFeedback(question, 'question', true);
+  }
+
+  /** The rival's question was answered some other way (a button, the move was undone). */
+  public clearRivalAsk() {
+    this.rivalAsk = null;
   }
 
   public setLegalMovesProvider(provider: () => ReturnType<Chess['moves']> | null) {
@@ -628,6 +703,22 @@ class VoiceControlService {
     getLegalChessMoves: () => ReturnType<Chess['moves']> | null,
     spokenAlternatives: string[] = []
   ) {
+    // An answer to the rival's takeback or draw request, on either player's turn
+    if (this.rivalAsk && Date.now() - this.rivalAsk.at > 60000) this.rivalAsk = null;
+    if (this.rivalAsk) {
+      const said = spokenText.toLowerCase();
+      const yn = this.yesOrNo(spokenText);
+      const yes = /\b(accept|allow|agree|approve|granted)\b/.test(said) || (yn?.answer === 'yes');
+      const no = /\b(decline|refuse|deny|reject)\b/.test(said) || (yn?.answer === 'no' && !yn.rest);
+      if (yes !== no) {
+        const ask = this.rivalAsk;
+        this.rivalAsk = null;
+        ask.onAnswer(yes);
+        this.triggerFeedback(yes ? 'Accepted.' : 'Declined.', 'info', true);
+        return;
+      }
+    }
+
     // A yes or no to the question just asked ("Did you mean King to E2?")
     const reply = this.hasOpenQuestion() ? this.yesOrNo(spokenText) : null;
     if (reply) {
@@ -751,6 +842,31 @@ class VoiceControlService {
       this.squareFragment = null;
       this.triggerFeedback(this.whichOneQuestion(resolution.choices), 'question', true);
       return;
+    }
+
+    // Nothing parsed cleanly: guess from how the words sound ("night 287" = Knight to A7). A sure guess plays,
+    // a likely one is asked about, and two or three close ones are offered as a spoken question
+    if (!resolution.error || /^None of your pieces can move/.test(resolution.error)) {
+      const guesses = this.guessMoves([rawText, ...extraCandidates], legalMoves);
+      const best = guesses[0];
+      const margin = guesses[1] ? guesses[1].cost - best.cost : Infinity;
+      if (best && best.cost <= 0.05 && margin >= 0.8) {
+        this.playResolvedMove(best.move, this.formatMoveDescription(best.move), cleanPrimary);
+        return;
+      }
+      if (best && best.cost <= 1.3) {
+        const close = guesses.filter((g) => g.cost - best.cost < 0.35).slice(0, 3).map((g) => g.move);
+        this.pieceFragment = null;
+        this.squareFragment = null;
+        if (close.length === 1 || margin >= 0.35) {
+          this.askToConfirm(best.move);
+        } else {
+          this.proposal = null;
+          this.choiceFragment = { moves: close, at: Date.now() };
+          this.triggerFeedback(this.whichMoveQuestion(close), 'question', true);
+        }
+        return;
+      }
     }
 
     // The square was clear but not the piece: ask which piece (naming the ones that can go), and let a one-word answer finish the move
@@ -909,6 +1025,25 @@ class VoiceControlService {
     const pending = this.choiceFragment;
     if (!pending) return null;
     const stillLegal = (m: any) => legalMoves.find((l: any) => l.from === m.from && l.to === m.to) || null;
+    // Choosing between different moves ("Knight to A7, or Knight to E7?"): the square, "the first one", or a guess
+    if (new Set(pending.moves.map((m: any) => m.to)).size > 1) {
+      for (const phrase of phrases) {
+        if (!phrase) continue;
+        const ord = phrase.toLowerCase().match(/\b(first|second|third|last)\b/);
+        if (ord) {
+          const i = ord[1] === 'last' ? pending.moves.length - 1 : ['first', 'second', 'third'].indexOf(ord[1]);
+          if (pending.moves[i]) return stillLegal(pending.moves[i]);
+        }
+        const text = this.normalizeChessSpeech(phrase);
+        for (const sq of text.match(/\b[a-h][1-8]\b/g) || []) {
+          const hits = pending.moves.filter((m: any) => m.to === sq);
+          if (hits.length === 1) return stillLegal(hits[0]);
+        }
+      }
+      const guesses = this.guessMoves(phrases, pending.moves, true);
+      if (guesses[0] && guesses[0].cost <= 1.3 && (!guesses[1] || guesses[1].cost - guesses[0].cost >= 0.3)) return stillLegal(guesses[0].move);
+      return null;
+    }
     for (const phrase of phrases) {
       if (!phrase) continue;
       const text = this.normalizeChessSpeech(phrase);
@@ -1050,6 +1185,48 @@ class VoiceControlService {
    * Features a context-aware fuzzy matching layer that maps common misinterpretations
    * (like Pawn for Bishop or Queen) to the intended chess piece based on valid move calculation context.
    */
+  /**
+   * Every legal move, scored by how well it matches what was heard (lower is closer), best first.
+   * Slots: the piece (optional for a pawn), "to" or "takes" (optional), the target file and rank.
+   */
+  public guessMoves(phrases: string[], legalMoves: any[], pieceOptional = false): { move: any; cost: number }[] {
+    const heardSets = [...new Set(phrases.filter(Boolean).map((p) => sayTokens(p).join(' ')))].map((p) => p.split(' ')).filter((t) => t.length && t.length <= 10);
+    if (!heardSets.length) return [];
+    const scored = legalMoves.map((m: any) => {
+      const slots: { ways: string[]; skip: number }[] = [
+        { ways: SAY_PIECE[m.piece], skip: pieceOptional ? 0.1 : m.piece === 'p' ? 0.15 : 0.8 },
+        { ways: SAY_TO, skip: 0 },
+        { ways: SAY_FILE[m.to[0]], skip: 1.2 },   // a missing file or rank can still be asked about, never both
+        { ways: SAY_RANK[m.to[1]], skip: 1.2 },
+      ];
+      let cost = Infinity;
+      for (const heard of heardSets) cost = Math.min(cost, this.alignCost(heard, slots));
+      return { move: m, cost };
+    });
+    return scored.sort((x: any, y: any) => x.cost - y.cost);
+  }
+
+  /** Lowest cost of matching the heard words to the slots in order; extra words cost a little (filler almost nothing). */
+  private alignCost(heard: string[], slots: { ways: string[]; skip: number }[]): number {
+    const n = heard.length, m = slots.length;
+    const extra = (w: string) => (FILLER.has(w) ? 0.05 : 0.45);
+    const d = Array.from({ length: n + 1 }, () => Array(m + 1).fill(Infinity));
+    d[0][0] = 0;
+    for (let i = 0; i <= n; i++) for (let j = 0; j <= m; j++) {
+      const here = d[i][j];
+      if (here === Infinity) continue;
+      if (i < n) d[i + 1][j] = Math.min(d[i + 1][j], here + extra(heard[i]));
+      if (j < m) d[i][j + 1] = Math.min(d[i][j + 1], here + slots[j].skip);
+      if (i < n && j < m) d[i + 1][j + 1] = Math.min(d[i + 1][j + 1], here + sayCost(heard[i], slots[j].ways));
+    }
+    return d[n][m];
+  }
+
+  /** "Did you mean Knight to A7, or Knight to E7?" */
+  private whichMoveQuestion(moves: any[]): string {
+    return `Did you mean ${this.orList(moves.map((m: any) => this.formatMoveDescription(m))).replace(/ or /, ', or ')}?`;
+  }
+
   public tryResolveMoveFromCandidates(
     inputPhrases: string[],
     legalMoves: any[]

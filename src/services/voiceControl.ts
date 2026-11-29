@@ -134,6 +134,7 @@ class VoiceControlService {
   private static readonly INTERIM_STALL_MS = 900;
   private lastUnclearAskAt = 0;
   private rivalAsk: { onAnswer: (yes: boolean) => void; at: number } | null = null;   // "Your rival asks for a takeback…"
+  private promotionAsk: ((piece: 'q' | 'r' | 'b' | 'n') => void) | null = null;          // "Promote to which piece?"
 
   private handledResultIndex = -1;   // utterances before this index (in the current session) have been acted on
   private handledText = '';          // …and this much of the utterance at handledResultIndex
@@ -141,7 +142,9 @@ class VoiceControlService {
   private interimCandidate: { index: number; san: string } | null = null;
 
   // A move spoken during the opponent's turn waits here and is played once it is the player's turn
-  private static readonly QUEUE_TTL_MS = 10000;
+  // It waits for the turn however long the rival thinks (a duel can take minutes), up to this limit
+  private static readonly QUEUE_TTL_MS = 180000;
+  private replayingEarlyMove = false;   // the replies while an early move is being played say so
   private pendingCommand: { text: string; alternatives: string[]; at: number } | null = null;
   private pendingTimer: any = null;
   private moveInFlightUntil = 0;   // the player's own move is animating; ignore repeats of it
@@ -402,6 +405,18 @@ class VoiceControlService {
   public askRival(question: string, onAnswer: (yes: boolean) => void) {
     this.rivalAsk = { onAnswer, at: Date.now() };
     this.triggerFeedback(question, 'question', true);
+  }
+
+  /** A pawn reached the last rank: the player picks its new piece (by voice here, or on the picker). */
+  public askPromotion(onAnswer: (piece: 'q' | 'r' | 'b' | 'n') => void) {
+    this.promotionAsk = onAnswer;
+    this.pendingCommand = null;
+    this.triggerFeedback('Promote to which piece: Queen, Rook, Bishop or Knight?', 'question', true);
+  }
+
+  /** The promotion was chosen on the picker (or the game moved on). */
+  public clearPromotionAsk() {
+    this.promotionAsk = null;
   }
 
   /** The rival's question was answered some other way (a button, the move was undone). */
@@ -785,7 +800,7 @@ class VoiceControlService {
     // A legal move plays after a short settle; anything else (an answer, a command, an unclear phrase) after a longer stall
     let san = '';
     let wait = VoiceControlService.INTERIM_STALL_MS;
-    if (!this.choiceFragment && !this.isSystemCommand(command.toLowerCase())) {
+    if (!this.choiceFragment && !this.promotionAsk && !this.isSystemCommand(command.toLowerCase())) {
       const joined = this.withPieceFragment(command, alternatives, false);
       const resolution = this.tryResolveMoveFromCandidates([joined.text, ...joined.alternatives], legalMoves);
       if (resolution.move) {
@@ -860,7 +875,7 @@ class VoiceControlService {
   /** Holds a move spoken during the opponent's turn and plays it as soon as the turn comes back. */
   private queueCommand(text: string, alternatives: string[]) {
     this.pendingCommand = { text, alternatives, at: Date.now() };
-    this.triggerFeedback(`Got it: "${text}". Playing it on your turn.`, 'info', false);
+    this.triggerFeedback(`Got it: "${text}". I'll play it on your turn (say "cancel" to drop it).`, 'info', false);
     if (this.pendingTimer) return;
     this.pendingTimer = setInterval(() => {
       const p = this.pendingCommand;
@@ -868,6 +883,11 @@ class VoiceControlService {
         this.pendingCommand = null;
         clearInterval(this.pendingTimer);
         this.pendingTimer = null;
+        // never drop a move without saying so
+        if (p && this.shouldBeActive) {
+          this.logEvent(`early move dropped: ${p.text}`);
+          this.triggerFeedback(`Your early move "${p.text}" was dropped. Say it again on your turn.`, 'info', true);
+        }
         return;
       }
       const legal = this.boundGetLegalMoves?.();
@@ -875,7 +895,14 @@ class VoiceControlService {
       this.pendingCommand = null;
       clearInterval(this.pendingTimer);
       this.pendingTimer = null;
-      this.processSpokenText(p.text, this.boundGetLegalMoves || (() => null), p.alternatives);
+      this.logEvent(`early move played: ${p.text}`);
+      // Any reply other than the move itself (it can't be played now, a question) is marked as about the early move
+      this.replayingEarlyMove = true;
+      try {
+        this.processSpokenText(p.text, this.boundGetLegalMoves || (() => null), p.alternatives);
+      } finally {
+        this.replayingEarlyMove = false;
+      }
     }, 150);
   }
 
@@ -974,6 +1001,32 @@ class VoiceControlService {
         this.triggerFeedback(yes ? 'Accepted.' : 'Declined.', 'info', true);
         return;
       }
+    }
+
+    // While a promotion is being chosen, everything said is an answer to it
+    if (this.promotionAsk) {
+      const said = ` ${[spokenText, ...spokenAlternatives].join(' ').toLowerCase()} `;
+      const piece =
+        /\b(queen|queens|quinn|clean|green|q)\b/.test(said) ? 'q'
+        : /\b(rook|rooks|rock|rocks|look|ruk|castle|tower|r)\b/.test(said) ? 'r'
+        : /\b(bishop|bishops|bishap|b)\b/.test(said) ? 'b'
+        : /\b(knight|knights|night|nights|horse|n)\b/.test(said) ? 'n'
+        : null;
+      if (piece) {
+        const answer = this.promotionAsk;
+        this.promotionAsk = null;
+        answer(piece);
+      } else {
+        this.triggerFeedback('Which piece? Say Queen, Rook, Bishop or Knight.', 'question', true);
+      }
+      return;
+    }
+
+    // "Cancel" drops a move waiting for the player's turn
+    if (this.pendingCommand && /^\s*(cancel|never ?mind|forget (it|that)|scratch that|don'?t play( it)?)\b/i.test(spokenText)) {
+      this.pendingCommand = null;
+      this.triggerFeedback('Early move cancelled.', 'info', true);
+      return;
     }
 
     // A yes or no to the question just asked ("Did you mean King to E2?")
@@ -2005,6 +2058,7 @@ class VoiceControlService {
     type: VoiceFeedbackType,
     speak = false
   ) {
+    if (this.replayingEarlyMove && type !== 'success') message = `Your early move: ${message}`;
     this.onFeedbackCallback?.(message, type);
     // After a mistake ("can't go there", "didn't catch that") listening starts over clean, so no half-heard
     // words or old questions get mixed into the next command

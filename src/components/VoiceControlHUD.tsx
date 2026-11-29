@@ -269,10 +269,30 @@ export const VoiceControlHUD: React.FC<VoiceControlHUDProps> = ({
                 : voiceState.feedbackType === 'warning' ? 'text-[#f3c07e]'
                 : voiceState.feedbackType === 'success' ? 'text-[#f1d48d]'
                 : 'text-[#f4ece1]';
+              // What the player is saying, word by word as the browser hears it: each new (or revised) word
+              // fades in, the newest one glows, and a long sentence keeps its latest words in view
               if (voiceState.interimTranscript) {
+                const all = voiceState.interimTranscript.trim().split(/\s+/);
+                const words = all.slice(-9);
+                const offset = all.length - words.length;
                 return (
-                  <span key="heard" className="voice-line font-cormorant italic text-[16px] sm:text-[18px] text-[#f1d48d]">
-                    “{voiceState.interimTranscript}”
+                  <span key="heard" className="voice-line voice-heard font-cormorant italic text-[16px] sm:text-[18px] text-[#f1d48d]">
+                    {offset > 0 ? '“…' : '“'}
+                    {words.map((w, i) => (
+                      <span key={`${offset + i}:${w}`} className={`voice-word ${i === words.length - 1 ? 'is-newest' : ''}`}>
+                        {w}{i < words.length - 1 ? ' ' : ''}
+                      </span>
+                    ))}
+                    ”
+                  </span>
+                );
+              }
+              // The mic is open and nothing heard yet
+              if (talk === 'live' || talk === 'starting') {
+                return (
+                  <span key="listening" className="voice-line font-cormorant italic text-[16px] sm:text-[18px] text-[#f1d48d]/90">
+                    {talk === 'live' ? 'Listening' : 'Opening the mic'}
+                    <span className="voice-dots" aria-hidden><i>.</i><i>.</i><i>.</i></span>
                   </span>
                 );
               }
@@ -292,7 +312,15 @@ export const VoiceControlHUD: React.FC<VoiceControlHUDProps> = ({
             <style>{`
               .voice-line { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: middle; animation: voice-line-in 260ms ease-out; }
               @keyframes voice-line-in { from { opacity: 0; transform: translateY(3px); filter: blur(1px); } to { opacity: 1; transform: none; filter: none; } }
-              @media (prefers-reduced-motion: reduce) { .voice-line { animation: none; } }
+              .voice-heard { animation: none; }
+              .voice-word { display: inline; white-space: pre; animation: voice-word-in 220ms ease-out both; }
+              .voice-word.is-newest { text-shadow: 0 0 8px rgba(241,212,141,0.75), 0 1px 3px rgba(0,0,0,0.9); }
+              @keyframes voice-word-in { from { opacity: 0; filter: blur(3px); } to { opacity: 1; filter: none; } }
+              .voice-dots i { font-style: normal; animation: voice-dot 1.2s ease-in-out infinite; opacity: 0.2; }
+              .voice-dots i:nth-child(2) { animation-delay: 0.2s; }
+              .voice-dots i:nth-child(3) { animation-delay: 0.4s; }
+              @keyframes voice-dot { 0%, 100% { opacity: 0.2; } 40% { opacity: 1; } }
+              @media (prefers-reduced-motion: reduce) { .voice-line, .voice-word, .voice-dots i { animation: none; opacity: 1; } }
             `}</style>
           </div>
 

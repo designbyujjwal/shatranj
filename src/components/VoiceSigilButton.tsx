@@ -214,6 +214,14 @@ export const VoiceSigilButton: React.FC<Props> = ({ onToggleMic, className = '' 
         .voice-sigil .sigil-warm { opacity: calc(var(--glow) * 0.85); transition: opacity 200ms ease-out; }
         .voice-sigil .sigil-emblem { transition: stroke 200ms ease-out; }
         .voice-sigil[data-state="live"] .sigil-emblem { stroke: #fff1dc; }
+        /* listening: the rings light up, brighter and warmer, and shine more as the voice rises */
+        .voice-sigil[data-state="live"] .sigil-rings path { stroke: #ffe4c4; transition: stroke 200ms ease-out; }
+        .voice-sigil[data-state="live"] .sigil-rings {
+          opacity: 1;
+          filter: drop-shadow(0 0 calc(2px + var(--lvl) * 4px) rgba(255,205,150,0.95))
+                  drop-shadow(0 0 calc(6px + var(--lvl) * 8px) rgba(255,150,80,0.55));
+        }
+        .voice-sigil[data-state="live"] .sigil-beads { fill: #fff0dc; filter: drop-shadow(0 0 calc(1.5px + var(--lvl) * 3px) rgba(255,214,170,1)); }
         .voice-sigil[data-state="live"] { transform: scale(calc(1.03 + var(--lvl) * 0.06)); }
         .voice-sigil[data-state="off"] { filter: drop-shadow(0 2px 4px rgba(0,0,0,0.5)) grayscale(0.6) brightness(0.6); }
         .voice-sigil .sigil-ripple { opacity: 0; transform-origin: 100px 100px; }

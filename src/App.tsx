@@ -179,7 +179,9 @@ export default function App() {
   const bannerTimerRef = useRef<NodeJS.Timeout | null>(null);
 
   // Modals
-  const [pendingPromotion, setPendingPromotion] = useState<{ from: Square; to: Square } | null>(null);
+  const [pendingPromotion, setPendingPromotion] = useState<{ from: Square; to: Square; byVoice?: boolean } | null>(null);
+  // Once no promotion is waiting (chosen, undone, a new game), a spoken answer is no longer expected
+  useEffect(() => { if (!pendingPromotion) voiceControl.clearPromotionAsk(); }, [pendingPromotion]);
   const [gameOver, setGameOver] = useState<{ winner: 'w' | 'b' | 'draw' | null; reason: string } | null>(null);
   // Dev preview of the winner screen (?preview=victory): waits for the loading veil to clear so the
   // entrance is visible, and Continue replays it
@@ -227,6 +229,7 @@ export default function App() {
       if (sel.control === 'voice') voiceControl.startListening();
     });
     if ((import.meta as any).env?.DEV) (window as any).__shatranjScene = manager;   // dev-only handle for debugging the scene
+    if ((import.meta as any).env?.DEV) (window as any).__shatranjChess = chessRef.current;   // dev-only: set up test positions
 
     manager.syncWithChess(chessRef.current);
     if (cameraPreset !== 'white') {
@@ -969,11 +972,36 @@ export default function App() {
     showMatchSetupModal,
   ]);
 
+  // A promotion asked for by voice: the pawn glides to the last rank as its chosen piece, then the move is played
+  // (after 1.5 s at the latest, if the animation never finishes)
+  const playVoicePromotion = (from: Square, to: Square, piece: PieceType) => {
+    const names: Record<string, string> = { q: 'Queen', r: 'Rook', b: 'Bishop', n: 'Knight' };
+    setVoiceState((prev) => ({ ...prev, lastFeedback: `Pawn to ${to.toUpperCase()}, crowned a ${names[piece] || 'Queen'}`, feedbackType: 'success', interimTranscript: '' }));
+    const scene = sceneManagerRef.current;
+    if (!scene) { executeMove(from, to, piece, false); return; }
+    let landed = false;
+    const land = (animated: boolean) => {
+      if (landed) return;
+      landed = true;
+      if (!animated) scene.cancelOngoingAnimations();
+      executeMove(from, to, piece, animated);
+    };
+    window.setTimeout(() => land(false), 1500);
+    scene.animateAutonomousMove(from, to, piece, () => land(true));
+  };
+
   // Handle Pawn Promotion Choice
   const handlePromotionSelect = (pieceType: PieceType) => {
     if (pendingPromotion) {
-      executeMove(pendingPromotion.from, pendingPromotion.to, pieceType);
+      voiceControl.clearPromotionAsk();
+      const { from, to, byVoice } = pendingPromotion;
       setPendingPromotion(null);
+      // Chosen on the picker after a voice move: the pawn has not moved yet, so it glides there first
+      if (byVoice) {
+        playVoicePromotion(from, to, pieceType);
+      } else {
+        executeMove(from, to, pieceType);
+      }
     }
   };
 
@@ -1077,7 +1105,17 @@ export default function App() {
           return;
         }
 
-        const promoPiece = (validMove.promotion || 'q') as PieceType;
+        // A pawn reaching the last rank: never choose for the player. Show the picker and ask by voice;
+        // the move is played (and animated) once a piece is chosen, either way
+        if (validMove.promotion) {
+          setPendingPromotion({ from, to, byVoice: true });
+          voiceControl.askPromotion((piece) => {
+            setPendingPromotion(null);
+            playVoicePromotion(from, to, piece as PieceType);
+          });
+          return;
+        }
+        const promoPiece = 'q' as PieceType;
 
         // Clean natural descriptive label (e.g. "Pawn to D3", "Knight to F3")
         const pieceNames: Record<string, string> = {

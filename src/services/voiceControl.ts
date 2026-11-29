@@ -1630,8 +1630,8 @@ class VoiceControlService {
     s = s.replace(/\b(to|into|on|onto)\s+(?:for|four)\b/g, '$1 f4');
     s = s.replace(/\b(queen|bishop|knight|rook|king|pawn)\s+(?:for|four)\b/g, '$1 f4');
 
-    // 2a. "Pawn" is often heard as "porn" (or "pond", "prawn", "pon", "paun"); in this game it always means pawn
-    s = s.replace(/\b(porn|porns|pawns|pond|prawn|pon|paun)\b/g, 'pawn');
+    // 2a. "Pawn" is often heard as "porn" (or "phone", "pond", "prawn", "pon", "paun"); in this game it always means pawn
+    s = s.replace(/\b(porn|porns|pawns|pond|prawn|pon|paun|phone|phones|fone)\b/g, 'pawn');
 
     // 2b. Common mishearings of "knight" when a square follows ("9 to F3", "Nike to F3", "nights to f3")
     // Run together too: "knight to E5" is often heard as "92E5" or "92 E5"

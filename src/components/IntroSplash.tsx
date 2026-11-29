@@ -77,6 +77,7 @@ export const IntroSplash: React.FC<{ hold?: boolean }> = ({ hold = false }) => {
   const [leaving, setLeaving] = useState(false);
   const [gone, setGone] = useState(!show);
   const leaveRef = useRef<() => void>(() => {});
+  const skipRequested = useRef(false);   // Skip pressed at the gate: enter (for the sound), then leave at once
   const logoRef = useRef<HTMLDivElement>(null);
   const logoImgRef = useRef<HTMLImageElement>(null);
   const scoreRef = useRef<ReturnType<typeof createIntroScore>>(null);
@@ -140,6 +141,7 @@ export const IntroSplash: React.FC<{ hold?: boolean }> = ({ hold = false }) => {
       window.setTimeout(() => setGone(true), EXIT);
     };
     leaveRef.current = leave;
+    if (skipRequested.current && !hold) leave();
     // Hold the title until the room behind it is lit (the study's veil lifts), so the reveal lands on the scene
     const roomReady = () => { const v = document.getElementById('veil'); return !v || v.classList.contains('gone'); };
     const timer = window.setInterval(() => {
@@ -191,6 +193,19 @@ export const IntroSplash: React.FC<{ hold?: boolean }> = ({ hold = false }) => {
       </div>
       <div className="intro-grain" />
       <div className="intro-vignette" />
+      {!hold && !leaving && (
+        <button
+          type="button"
+          className="intro-skip"
+          onClick={(e) => {
+            e.stopPropagation();
+            if (entered) leaveRef.current();
+            else { skipRequested.current = true; enter(); }
+          }}
+        >
+          Skip <span aria-hidden="true">›</span>
+        </button>
+      )}
     </div>
   );
 };

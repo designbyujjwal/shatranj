@@ -167,6 +167,15 @@ class VoiceControlService {
   private static readonly TALK_TAIL_MS = 450;   // keeps listening briefly after the key is let go, so the last word is not cut
   private unfinished: { command: string; alternatives: string[] } | null = null;   // interim words not yet acted on
   private talkListeners = new Set<(state: 'off' | 'idle' | 'starting' | 'live') => void>();
+
+  // Voice level for the sigil: the player's loudness while a session is live (read from the mic),
+  // and a pulse on each word the herald speaks
+  private levelListeners = new Set<(level: number, who: 'player' | 'herald') => void>();
+  private meterStream: MediaStream | null = null;
+  private meterCtx: AudioContext | null = null;
+  private meterAnalyser: AnalyserNode | null = null;
+  private meterRaf = 0;
+  private meterOpening = false;
   /** The last 80 listening events, newest last; readable in the console as __shatranjVoiceControl.debugLog */
   public debugLog: string[] = [];
   private logEvent(what: string) {
@@ -257,6 +266,66 @@ class VoiceControlService {
   public onTalkStateChange(cb: (state: 'off' | 'idle' | 'starting' | 'live') => void): () => void {
     this.talkListeners.add(cb);
     return () => { this.talkListeners.delete(cb); };
+  }
+
+  /** Subscribes to voice levels (0 to 1): the player's while the mic is open, the herald's per spoken word. */
+  public onVoiceLevel(cb: (level: number, who: 'player' | 'herald') => void): () => void {
+    this.levelListeners.add(cb);
+    return () => { this.levelListeners.delete(cb); };
+  }
+
+  private emitLevel(level: number, who: 'player' | 'herald') {
+    this.levelListeners.forEach((cb) => { try { cb(level, who); } catch {} });
+  }
+
+  /** Reads the player's loudness from the mic while a session is live (a separate, analysis-only stream). */
+  private startMeter() {
+    if (this.meterRaf || this.levelListeners.size === 0) return;
+    if (!this.meterAnalyser) {
+      if (this.meterOpening || typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) return;
+      this.meterOpening = true;
+      navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } })
+        .then((stream) => {
+          this.meterOpening = false;
+          if (!this.shouldBeActive) { stream.getTracks().forEach((t) => t.stop()); return; }
+          const Ctx = (window as any).AudioContext || (window as any).webkitAudioContext;
+          const ctx: AudioContext = new Ctx();
+          const analyser = ctx.createAnalyser();
+          analyser.fftSize = 1024;
+          ctx.createMediaStreamSource(stream).connect(analyser);
+          this.meterStream = stream;
+          this.meterCtx = ctx;
+          this.meterAnalyser = analyser;
+          if (this.isListening) this.startMeter();
+        })
+        .catch(() => { this.meterOpening = false; });
+      return;
+    }
+    if (this.meterCtx?.state === 'suspended') this.meterCtx.resume().catch(() => {});
+    const buf = new Float32Array(this.meterAnalyser.fftSize);
+    const tick = () => {
+      const a = this.meterAnalyser;
+      if (!a || !this.isListening) { this.meterRaf = 0; this.emitLevel(0, 'player'); return; }
+      a.getFloatTimeDomainData(buf);
+      let sum = 0;
+      for (let i = 0; i < buf.length; i++) sum += buf[i] * buf[i];
+      const rms = Math.sqrt(sum / buf.length);
+      // quiet room ~0.005, normal speech ~0.03 to 0.15: a soft curve so speech fills the range
+      this.emitLevel(Math.min(1, Math.max(0, (rms - 0.006) * 9)) ** 0.7, 'player');
+      this.meterRaf = requestAnimationFrame(tick);
+    };
+    this.meterRaf = requestAnimationFrame(tick);
+  }
+
+  private closeMeter() {
+    if (this.meterRaf) cancelAnimationFrame(this.meterRaf);
+    this.meterRaf = 0;
+    this.meterStream?.getTracks().forEach((t) => t.stop());
+    this.meterCtx?.close().catch(() => {});
+    this.meterStream = null;
+    this.meterCtx = null;
+    this.meterAnalyser = null;
+    this.emitLevel(0, 'player');
   }
 
   private emitTalk() {
@@ -379,13 +448,14 @@ class VoiceControlService {
 
     if (this.isFirstActivation) {
       this.triggerFeedback(this.pushToTalk
-        ? 'Hold Space, say your move (e.g. "Bishop to C4"), then let go.'
+        ? 'Hold Space, say your move.'
         : 'Microphone listening. Say your move (e.g. "Bishop to C4" or "Queen to F4")', 'info');
       this.isFirstActivation = false;
     }
 
     this.startWatchdog();
     this.createAndStartRecognition();
+    if (this.pushToTalk) this.onListeningChangeCallback?.(true);   // voice is on, though the mic opens only on a press
     this.emitTalk();
     return true;
   }
@@ -512,6 +582,7 @@ class VoiceControlService {
         this.consecutiveErrors = 0;
         this.isListening = true;
         this.unfinished = null;
+        this.startMeter();
         this.onListeningChangeCallback?.(true);
         if (this.pushToTalk && !this.talkWanted) {   // the key was let go before the mic opened
           this.recycleRequestedAt = Date.now();
@@ -656,6 +727,7 @@ class VoiceControlService {
           this.processSpokenText(unfinished.command, this.boundGetLegalMoves || (() => null), unfinished.alternatives);
         }
         if (this.pushToTalk) this.onTranscriptCallback?.('', '');   // the bar stops showing half-heard words
+        if (this.pushToTalk) this.closeMeter();   // between presses nothing reads the mic
         this.emitTalk();
 
         if (!this.shouldBeActive) {
@@ -865,6 +937,7 @@ class VoiceControlService {
       } catch {}
     }
 
+    this.closeMeter();
     this.onListeningChangeCallback?.(false);
     this.emitTalk();
   }
@@ -1959,8 +2032,15 @@ class VoiceControlService {
             utterance.rate = 1.2; // Slightly faster, crisp vocal feedback
             utterance.pitch = 1.0;
             utterance.volume = 0.9;
-            utterance.onend = done;
-            utterance.onerror = done;
+            utterance.onstart = () => this.emitLevel(0.55, 'herald');
+            utterance.onboundary = (e: any) => {
+              if (e.name && e.name !== 'word') return;
+              // louder on longer words, with a little natural variation
+              const word = message.slice(e.charIndex, e.charIndex + (e.charLength || 4));
+              this.emitLevel(Math.min(1, 0.5 + word.length * 0.06 + Math.random() * 0.15), 'herald');
+            };
+            utterance.onend = () => { this.emitLevel(0, 'herald'); done(); };
+            utterance.onerror = () => { this.emitLevel(0, 'herald'); done(); };
             window.speechSynthesis.speak(utterance);
           } catch {
             this.isSelfSpeaking = false;
@@ -1985,7 +2065,7 @@ export const voiceControl = new VoiceControlService();
 // The new copy takes over: same game callbacks, and it keeps listening if the old one was
 if (previousVoiceControl) {
   const v = voiceControl as any;
-  for (const key of ['onMoveCallback', 'onCommandCallback', 'onFeedbackCallback', 'onTranscriptCallback', 'onListeningChangeCallback', 'boundGetLegalMoves', 'isInCheck', 'voiceFeedbackEnabled', 'talkListeners']) {
+  for (const key of ['onMoveCallback', 'onCommandCallback', 'onFeedbackCallback', 'onTranscriptCallback', 'onListeningChangeCallback', 'boundGetLegalMoves', 'isInCheck', 'voiceFeedbackEnabled', 'talkListeners', 'levelListeners']) {
     v[key] = previousVoiceControl[key];
   }
   if (previousWasListening) voiceControl.startListening();

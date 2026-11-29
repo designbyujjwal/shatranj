@@ -453,6 +453,15 @@ button.hud-paper:active { transform: scale(.96); }
 .intro-splash { position: fixed; inset: 0; z-index: 80; background: #050403; display: grid; place-items: center; overflow: hidden; cursor: pointer;
   transition: opacity .7s ease, filter .7s ease; }
 .intro-splash.is-leaving { opacity: 0; filter: blur(6px); pointer-events: none; }
+/* Skip: a quiet gilt word in the corner, always within reach */
+.intro-skip { position: absolute; right: clamp(16px, 3vw, 40px); bottom: clamp(16px, 3.5vh, 36px); z-index: 5;
+  font-family: 'Cinzel', serif; font-size: clamp(11px, 1vw, 13px); font-weight: 600; letter-spacing: .3em; text-transform: uppercase;
+  color: rgba(241, 212, 141, .7); background: rgba(20, 12, 6, .35); border: 1px solid rgba(232, 180, 138, .35);
+  padding: .55em 1.1em .55em 1.4em; border-radius: 999px; cursor: pointer; backdrop-filter: blur(2px);
+  transition: color .2s, border-color .2s, background .2s; animation: intro-skip-in .8s ease-out .6s both; }
+.intro-skip:hover, .intro-skip:focus-visible { color: #f1d48d; border-color: rgba(241, 212, 141, .8); background: rgba(40, 24, 12, .55); outline: none; }
+.intro-skip span { display: inline-block; margin-left: .2em; letter-spacing: 0; }
+@keyframes intro-skip-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 .intro-splash.is-leaving .intro-stage { transform: scale(1.05); transition: transform .7s cubic-bezier(.4, 0, .2, 1); }
 .intro-haze { position: absolute; inset: 0; opacity: 0;
   background: radial-gradient(ellipse 60% 45% at 50% 48%, rgba(150, 92, 34, .22), rgba(60, 30, 8, .08) 45%, transparent 70%); }

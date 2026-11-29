@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import type { VoiceControlState } from '../types';
 import { voiceControl } from '../services/voiceControl';
+import { VoiceSigilButton } from './VoiceSigilButton';
 
 interface VoiceControlHUDProps {
   voiceState: VoiceControlState;
@@ -48,6 +49,7 @@ export const VoiceControlHUD: React.FC<VoiceControlHUDProps> = ({
     return localStorage.getItem('spatial_chess_voice_hud_hidden') === 'true';
   });
   const [showHelpSheet, setShowHelpSheet] = useState<boolean>(false);
+  const [menuOpen, setMenuOpen] = useState(false);
 
   // Hold to talk: Space (or the hold button) opens the mic for one command
   const [holdMode, setHoldMode] = useState<boolean>(() => voiceControl.getHoldToTalk());
@@ -191,7 +193,7 @@ export const VoiceControlHUD: React.FC<VoiceControlHUDProps> = ({
   return (
     <div
       id="voice-control-hud"
-      className="fixed bottom-3 left-1/2 -translate-x-1/2 z-40 w-[92%] max-w-lg pointer-events-auto select-none"
+      className="fixed bottom-4 left-1/2 -translate-x-1/2 z-40 w-[90%] max-w-lg pointer-events-auto select-none"
     >
       {/* Expandable Voice Help Cheat Sheet */}
       {showHelpSheet && (
@@ -230,185 +232,126 @@ export const VoiceControlHUD: React.FC<VoiceControlHUDProps> = ({
         </div>
       )}
 
-      {/* Small Compact Voice Control Bar in Codex Parchment */}
-      <div className="relative flex items-center justify-between gap-2 px-2.5 py-1.5 sm:py-2 rounded-xl sm:rounded-2xl hud-paper shadow-lg">
-        {/* 1. Microphone Toggle & Indicator */}
-        <div className="flex items-center gap-2">
-          <button
-            id="voice-mic-toggle-btn"
-            type="button"
-            onClick={onToggleMic}
-            className={`relative w-8 h-8 sm:w-9 sm:h-9 rounded-xl flex items-center justify-center transition-all cursor-pointer ${
-              voiceState.isListening
-                ? 'bg-gradient-to-tr from-[#7d481b] to-[#a35e26] text-[#f7f2e7] shadow-sm'
-                : 'bg-[#f4ece1] hover:bg-[#ede3d2] text-[#7d481b] border border-[#7d481b]/30'
-            }`}
-            title={voiceState.isListening ? 'Microphone active (click to pause)' : 'Microphone paused (click to listen)'}
-          >
-            {voiceState.isListening ? (
-              <Mic className="w-4 h-4" />
-            ) : (
-              <MicOff className="w-4 h-4" />
-            )}
-          </button>
-
-          {/* Steady status dot */}
-          <div className="flex flex-col">
-            <div className="flex items-center gap-1.5">
-              <span
-                className={`w-1.5 h-1.5 rounded-full transition-colors duration-200 ${
-                  holding
-                    ? talk === 'live'
-                      ? 'bg-emerald-600 shadow-[0_0_6px_rgba(5,150,105,0.6)]'
-                      : 'bg-[#c08a3e]'
-                    : voiceState.isListening
-                    ? 'bg-emerald-600 shadow-[0_0_6px_rgba(5,150,105,0.6)]'
-                    : 'bg-[#821e25]'
-                }`}
-              />
-              <span className="text-[10px] font-cinzel uppercase tracking-wider text-[#7d481b] font-bold hidden xs:inline">
-                {holding
-                  ? talk === 'live' ? 'SPEAK NOW' : talk === 'starting' ? 'OPENING…' : 'HOLD SPACE'
-                  : voiceState.isListening ? 'LISTENING' : 'PAUSED'}
-              </span>
-            </div>
-            <span className={`text-[9px] font-cormorant italic hidden sm:inline ${isMyTurn ? 'text-[#821e25] font-semibold' : 'text-[#7d481b]/70'}`}>
-              {isMyTurn ? 'Your turn' : 'Opponent thinking'}
-            </span>
-          </div>
-
-          {/* Hold to talk (the tablet's Space bar) */}
-          {holding && (
-            <button
-              id="voice-hold-to-talk-btn"
-              type="button"
-              onPointerDown={(e) => {
-                e.preventDefault();
-                try { (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId); } catch {}
-                voiceControl.pressToTalk();
-              }}
-              onPointerUp={() => voiceControl.releaseToTalk()}
-              onPointerCancel={() => voiceControl.releaseToTalk()}
-              onContextMenu={(e) => e.preventDefault()}
-              style={{ touchAction: 'none' }}
-              className={`px-2.5 h-8 sm:h-9 rounded-xl text-[10px] font-cinzel font-bold uppercase tracking-wider select-none transition-all cursor-pointer ${
-                talk === 'live'
-                  ? 'bg-gradient-to-tr from-[#7d481b] to-[#a35e26] text-[#f7f2e7] shadow-[0_0_10px_rgba(5,150,105,0.55)] ring-2 ring-emerald-600/60'
-                  : talk === 'starting'
-                  ? 'bg-[#ede3d2] text-[#7d481b] border border-[#7d481b]/40'
-                  : 'bg-[#f4ece1] hover:bg-[#ede3d2] text-[#7d481b] border border-[#7d481b]/30'
-              }`}
-              title="Hold (or hold Space), say your move, then let go"
-            >
-              {talk === 'live' ? 'Speak' : 'Hold'}
-            </button>
-          )}
+      {/* The bar: the sigil (hold to talk) at its left end, the herald's words, and every option under ⋮ */}
+      <div className="relative isolate pl-[2.1rem] sm:pl-[2.45rem]">
+        {/* the medallion sits above the band; the band begins behind its centre, as if drawn out of it */}
+        <div className="absolute left-0 top-1/2 -translate-y-1/2 z-20 w-[4.2rem] h-[4.2rem] sm:w-[4.9rem] sm:h-[4.9rem]">
+          <VoiceSigilButton onToggleMic={onToggleMic} className="w-full h-full" />
         </div>
 
-        {/* 2. Central Spoken Text / Feedback Line */}
-        <div className="flex-1 min-w-0 px-1.5 flex items-center">
-          <div className="text-[11px] sm:text-xs font-medium text-[#3d1d07] truncate w-full">
-            {voiceState.interimTranscript ? (
-              <span className="text-[#821e25] italic font-cormorant">
-                "{voiceState.interimTranscript}..."
-              </span>
-            ) : voiceState.lastFeedback && voiceState.feedbackType === 'question' ? (
-              // A question from the herald: shown whole (up to two lines), so its choices can be read while answering
-              <span className="flex items-center gap-1.5 font-cinzel text-xs font-semibold text-[#821e25] whitespace-normal">
-                <HelpCircle className="w-3.5 h-3.5 shrink-0" />
-                <span className="line-clamp-2 leading-tight">{voiceState.lastFeedback}</span>
-              </span>
-            ) : voiceState.lastFeedback ? (
-              <span
-                className={`flex items-center gap-1 font-cinzel text-xs ${
-                  voiceState.feedbackType === 'success'
-                    ? 'text-emerald-700 font-semibold'
-                    : voiceState.feedbackType === 'warning'
-                    ? 'text-amber-800 font-semibold'
-                    : voiceState.feedbackType === 'error'
-                    ? 'text-[#821e25] font-semibold'
-                    : 'text-[#3d1d07]'
-                }`}
-              >
-                {voiceState.feedbackType === 'success' && <CheckCircle2 className="w-3 h-3 shrink-0" />}
-                {voiceState.feedbackType === 'warning' && <AlertCircle className="w-3 h-3 shrink-0" />}
-                {voiceState.feedbackType === 'error' && <AlertCircle className="w-3 h-3 shrink-0" />}
-                {voiceState.feedbackType === 'info' && <Info className="w-3 h-3 shrink-0 text-[#7d481b]" />}
-                <span className="truncate">{voiceState.lastFeedback}</span>
-              </span>
-            ) : (
-              <span className="text-[#7d481b]/80 text-[10px] sm:text-[11px] truncate font-cormorant italic">
-                {holding ? 'Hold Space and say ' : 'Say '}<strong className="text-[#821e25]">"Move Pawn to D3"</strong> or <strong className="text-[#821e25]">"Knight to F3"</strong>
-              </span>
+        <div className="relative z-0 flex items-center gap-2 min-h-[2.5rem] sm:min-h-[2.8rem] pl-[2.9rem] sm:pl-[3.35rem] pr-1">
+          {/* the see-through band: smoke, a warm sheen by the medallion and two fine rose-gold rules,
+              all fading out together to the right (the mask fades the blur too, so no box edge shows) */}
+          <div
+            aria-hidden
+            className="voice-band pointer-events-none absolute inset-0 -z-10 backdrop-blur-[3px]"
+            style={{
+              background:
+                'radial-gradient(120% 140% at 0% 50%, rgba(232,180,138,0.16), rgba(232,180,138,0) 45%),' +
+                'linear-gradient(180deg, rgba(36,22,14,0.74), rgba(20,12,8,0.82))',
+              WebkitMaskImage: 'linear-gradient(90deg, #000 0%, #000 62%, rgba(0,0,0,0.55) 84%, transparent 100%)',
+              maskImage: 'linear-gradient(90deg, #000 0%, #000 62%, rgba(0,0,0,0.55) 84%, transparent 100%)',
+            }}
+          >
+            <span className="absolute inset-x-0 top-0 h-px bg-[#e8b48a]/85" />
+            <span className="absolute inset-x-0 top-[3px] h-px bg-[#e8b48a]/20" />
+            <span className="absolute inset-x-0 bottom-[3px] h-px bg-[#e8b48a]/20" />
+            <span className="absolute inset-x-0 bottom-0 h-px bg-[#e8b48a]/85" />
+          </div>
+
+          {/* the herald's words, in the game's own hand: Cinzel for what it says, Cormorant italic for what it heard */}
+          <div className="flex-1 min-w-0 truncate text-[#f4ece1] [text-shadow:0_1px_3px_rgba(0,0,0,0.9)]">
+            {(() => {
+              const fb = voiceState.lastFeedback;
+              const tone =
+                voiceState.feedbackType === 'question' ? 'text-[#f1d48d]'
+                : voiceState.feedbackType === 'error' ? 'text-[#f2a08f]'
+                : voiceState.feedbackType === 'warning' ? 'text-[#f3c07e]'
+                : voiceState.feedbackType === 'success' ? 'text-[#f1d48d]'
+                : 'text-[#f4ece1]';
+              if (voiceState.interimTranscript) {
+                return (
+                  <span key="heard" className="voice-line font-cormorant italic text-[16px] sm:text-[18px] text-[#f1d48d]">
+                    “{voiceState.interimTranscript}”
+                  </span>
+                );
+              }
+              if (fb) {
+                return (
+                  <span key={fb} className={`voice-line font-cinzel font-semibold tracking-[0.06em] text-[12.5px] sm:text-[14px] ${tone}`}>
+                    {fb}
+                  </span>
+                );
+              }
+              return (
+                <span key="status" className="voice-line font-cormorant italic text-[15px] sm:text-[17px] text-[#f4ece1]/80">
+                  {voiceState.isListening ? 'Voice listening…' : 'Mic paused'}
+                </span>
+              );
+            })()}
+            <style>{`
+              .voice-line { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: middle; animation: voice-line-in 260ms ease-out; }
+              @keyframes voice-line-in { from { opacity: 0; transform: translateY(3px); filter: blur(1px); } to { opacity: 1; transform: none; filter: none; } }
+              @media (prefers-reduced-motion: reduce) { .voice-line { animation: none; } }
+            `}</style>
+          </div>
+
+          {/* ⋮ all the options */}
+          <div className="relative shrink-0">
+            <button
+              id="voice-menu-btn"
+              type="button"
+              onClick={() => setMenuOpen((o) => !o)}
+              aria-label="Voice options"
+              aria-expanded={menuOpen}
+              className="relative w-8 h-9 rounded-full flex flex-col items-center justify-center gap-[4px] hover:bg-[#e8b48a]/15 transition-colors cursor-pointer"
+            >
+              {/* a sparkle by the dots, the band's closing ornament */}
+              <svg aria-hidden className="voice-bar-sparkle pointer-events-none absolute -inset-2 w-11 h-12 overflow-visible" viewBox="0 0 44 48">
+                <path d="M36 9 L37 13 L41 14 L37 15 L36 19 L35 15 L31 14 L35 13 Z" fill="#ffe3c4" />
+              </svg>
+              <span className="relative w-[5px] h-[5px] rounded-full bg-[#e8b48a]" />
+              <span className="relative w-[5px] h-[5px] rounded-full bg-[#e8b48a]" />
+              <span className="relative w-[5px] h-[5px] rounded-full bg-[#e8b48a]" />
+              <style>{`
+                .voice-bar-sparkle path { transform-origin: 36px 14px; animation: voice-bar-twinkle 2.8s ease-in-out infinite; }
+                @keyframes voice-bar-twinkle { 0%, 100% { opacity: 0.35; transform: scale(0.75) rotate(0deg); } 50% { opacity: 1; transform: scale(1.1) rotate(45deg); } }
+                @media (prefers-reduced-motion: reduce) { .voice-bar-sparkle path { animation: none; } }
+              `}</style>
+            </button>
+            {menuOpen && (
+              <>
+                <div className="fixed inset-0 z-40" onClick={() => setMenuOpen(false)} />
+                <div
+                  role="menu"
+                  className="absolute right-0 bottom-full mb-3 z-50 w-60 py-1.5 rounded-xl hud-paper shadow-xl animate-in fade-in slide-in-from-bottom-2 duration-150"
+                >
+                  {[
+                    { label: holdMode ? 'Mode: hold to talk' : 'Mode: open mic', hint: holdMode ? 'switch to open mic' : 'switch to hold Space', icon: <Mic className="w-3.5 h-3.5" />, act: handleToggleHoldMode, show: true },
+                    { label: voiceState.isListening ? 'Turn voice off' : 'Turn voice on', icon: voiceState.isListening ? <MicOff className="w-3.5 h-3.5" /> : <Mic className="w-3.5 h-3.5" />, act: onToggleMic, show: true },
+                    { label: voiceState.voiceFeedbackEnabled ? 'Spoken replies: on' : 'Spoken replies: off', icon: voiceState.voiceFeedbackEnabled ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />, act: toggleFeedback, show: !!toggleFeedback },
+                    { label: 'Voice commands', icon: <HelpCircle className="w-3.5 h-3.5" />, act: () => setShowHelpSheet(!showHelpSheet), show: true },
+                    { label: 'Shrink the bar', icon: <Minimize2 className="w-3.5 h-3.5" />, act: handleToggleMinimize, show: true },
+                    { label: 'Hide the bar', icon: <EyeOff className="w-3.5 h-3.5" />, act: handleToggleHide, show: true },
+                  ].filter((i) => i.show).map((item) => (
+                    <button
+                      key={item.label}
+                      type="button"
+                      role="menuitem"
+                      onClick={() => { setMenuOpen(false); item.act?.(); }}
+                      className="w-full flex items-center gap-2.5 px-3.5 py-2 text-left text-[#3d1d07] hover:bg-[#7d481b]/10 transition-colors cursor-pointer"
+                    >
+                      <span className="text-[#7d481b]">{item.icon}</span>
+                      <span className="flex flex-col">
+                        <span className="font-cinzel text-[11px] font-bold tracking-wide">{item.label}</span>
+                        {item.hint && <span className="font-cormorant italic text-[11px] text-[#7d481b]/80 leading-tight">{item.hint}</span>}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </>
             )}
           </div>
-        </div>
-
-        {/* 3. Action Controls: TTS Voice Audio, Help Guide & Minimize/Hide */}
-        <div className="flex items-center gap-1">
-          {/* Hold to talk, or always listening */}
-          <button
-            id="voice-hold-mode-btn"
-            type="button"
-            onClick={handleToggleHoldMode}
-            className="px-1.5 py-1 rounded-lg border border-[#7d481b]/30 bg-[#f4ece1] text-[#7d481b] hover:text-[#821e25] text-[9px] font-cinzel font-bold uppercase tracking-wider transition-all cursor-pointer"
-            title={holdMode ? 'Hold to talk: the mic only listens while Space is held. Click to listen all the time' : 'Always listening. Click to talk only while holding Space'}
-          >
-            {holdMode ? 'Hold mode' : 'Open mic'}
-          </button>
-          {/* TTS Audio Speech Feedback Toggle */}
-          {toggleFeedback && (
-            <button
-              type="button"
-              onClick={toggleFeedback}
-              className={`p-1.5 rounded-lg border transition-all cursor-pointer ${
-                voiceState.voiceFeedbackEnabled
-                  ? 'bg-[#821e25]/10 border-[#7d481b]/50 text-[#821e25]'
-                  : 'bg-[#f4ece1] border-[#7d481b]/20 text-[#7d481b]/60 hover:text-[#821e25]'
-              }`}
-              title={voiceState.voiceFeedbackEnabled ? 'Spoken speech feedback active' : 'Spoken speech feedback muted'}
-            >
-              {voiceState.voiceFeedbackEnabled ? (
-                <Volume2 className="w-3.5 h-3.5" />
-              ) : (
-                <VolumeX className="w-3.5 h-3.5" />
-              )}
-            </button>
-          )}
-
-          {/* Quick Help Toggle */}
-          <button
-            type="button"
-            onClick={() => setShowHelpSheet(!showHelpSheet)}
-            className={`p-1.5 rounded-lg border transition-all cursor-pointer ${
-              showHelpSheet
-                ? 'bg-[#7d481b]/20 border-[#7d481b]/40 text-[#3d1d07]'
-                : 'bg-[#f4ece1] border-[#7d481b]/20 text-[#7d481b] hover:bg-[#ede3d2]'
-            }`}
-            title="Voice Commands Guide"
-          >
-            <HelpCircle className="w-3.5 h-3.5" />
-          </button>
-
-          {/* Minimize into floating pill */}
-          <button
-            type="button"
-            onClick={handleToggleMinimize}
-            className="p-1.5 rounded-lg border border-[#7d481b]/20 bg-[#f4ece1] text-[#7d481b] hover:bg-[#ede3d2] transition-colors"
-            title="Minimize to small floating pill"
-          >
-            <Minimize2 className="w-3.5 h-3.5" />
-          </button>
-
-          {/* Hide completely */}
-          <button
-            type="button"
-            onClick={handleToggleHide}
-            className="p-1.5 rounded-lg border border-[#7d481b]/20 bg-[#f4ece1] text-[#7d481b] hover:bg-[#ede3d2] transition-colors"
-            title="Hide voice tab completely"
-          >
-            <EyeOff className="w-3.5 h-3.5" />
-          </button>
         </div>
       </div>
     </div>

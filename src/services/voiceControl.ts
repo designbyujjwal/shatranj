@@ -201,6 +201,22 @@ class VoiceControlService {
     return this.voiceFeedbackEnabled;
   }
 
+  /** Forgets older half-heard commands and questions (not one asked just now), and begins a fresh listening session. */
+  private startOver() {
+    const old = <T extends { at: number }>(f: T | null): T | null => (f && Date.now() - f.at > 100 ? null : f);
+    this.pieceFragment = old(this.pieceFragment);
+    this.squareFragment = old(this.squareFragment);
+    this.choiceFragment = old(this.choiceFragment);
+    this.proposal = old(this.proposal);
+    this.pendingCommand = null;
+    this.interimCandidate = null;
+    this.clearInterimTimer();
+    if (this.isListening) {
+      this.logEvent('start over');
+      this.recycleRecognition();
+    }
+  }
+
   /** Asks a yes/no question for the rival (a takeback, a draw); the spoken answer goes to onAnswer. */
   public askRival(question: string, onAnswer: (yes: boolean) => void) {
     this.rivalAsk = { onAnswer, at: Date.now() };
@@ -371,6 +387,7 @@ class VoiceControlService {
 
       rec.onstart = () => {
         recordActivity();
+        this.recycleRequestedAt = 0;
         this.logEvent('started');
         this.handledResultIndex = -1;   // result indices restart with every session
         this.handledText = '';
@@ -529,6 +546,7 @@ class VoiceControlService {
 
       this.recognition = rec;
       this.lastAudioEventTime = Date.now();
+      this.recycleRequestedAt = 0;
       this.logEvent('start requested');
       rec.start();
     } catch (err) {
@@ -569,6 +587,14 @@ class VoiceControlService {
         san = resolution.move.san;
         wait = VoiceControlService.INTERIM_SETTLE_MS;
       }
+    }
+    // An unfinished phrase is only taken early when it could be a whole answer (it names a square, or says
+    // yes/no to a question); "Knight…" or "Knight to…" waits for the rest of the sentence
+    if (!san) {
+      const said = this.normalizeChessSpeech(command);
+      const answersQuestion = (this.rivalAsk || this.hasOpenQuestion()) && !!this.yesOrNo(command);
+      if (!/\b[a-h][1-8]\b/.test(said) && !answersQuestion) return;
+      if (/\b(to|takes|on)$/.test(said)) return;
     }
     const handledBefore = this.handledText;
     this.interimCandidate = { index, san };
@@ -658,6 +684,7 @@ class VoiceControlService {
 
   public stopListening() {
     this.logEvent('listen off');
+    this.recycleRequestedAt = 0;
     this.clearInterimTimer();
     this.interimCandidate = null;
     this.pendingCommand = null;
@@ -1766,6 +1793,9 @@ class VoiceControlService {
     speak = false
   ) {
     this.onFeedbackCallback?.(message, type);
+    // After a mistake ("can't go there", "didn't catch that") listening starts over clean, so no half-heard
+    // words or old questions get mixed into the next command
+    if (type === 'warning' || type === 'error' || /can't|cannot|not possible|illegal|^Sorry, I/i.test(message)) this.startOver();
 
     if (speak && this.voiceFeedbackEnabled && typeof window !== 'undefined' && 'speechSynthesis' in window) {
       this.lastSpokenFeedback = message;

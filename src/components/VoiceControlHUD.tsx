@@ -17,6 +17,7 @@ import {
   Eye,
 } from 'lucide-react';
 import type { VoiceControlState } from '../types';
+import { voiceControl } from '../services/voiceControl';
 
 interface VoiceControlHUDProps {
   voiceState: VoiceControlState;
@@ -47,6 +48,17 @@ export const VoiceControlHUD: React.FC<VoiceControlHUDProps> = ({
     return localStorage.getItem('spatial_chess_voice_hud_hidden') === 'true';
   });
   const [showHelpSheet, setShowHelpSheet] = useState<boolean>(false);
+
+  // Hold to talk: Space (or the hold button) opens the mic for one command
+  const [holdMode, setHoldMode] = useState<boolean>(() => voiceControl.getHoldToTalk());
+  const [talk, setTalk] = useState(() => voiceControl.getTalkState());
+  useEffect(() => voiceControl.onTalkStateChange(setTalk), []);
+  const holding = holdMode && voiceState.isListening;
+  const handleToggleHoldMode = () => {
+    const next = !holdMode;
+    voiceControl.setHoldToTalk(next);
+    setHoldMode(next);
+  };
 
   const toggleFeedback = onToggleFeedback || onToggleVoiceFeedback;
   const isMyTurn = isPlayerTurn !== undefined ? isPlayerTurn : currentTurn === playerColor;
@@ -245,19 +257,52 @@ export const VoiceControlHUD: React.FC<VoiceControlHUDProps> = ({
             <div className="flex items-center gap-1.5">
               <span
                 className={`w-1.5 h-1.5 rounded-full transition-colors duration-200 ${
-                  voiceState.isListening
+                  holding
+                    ? talk === 'live'
+                      ? 'bg-emerald-600 shadow-[0_0_6px_rgba(5,150,105,0.6)]'
+                      : 'bg-[#c08a3e]'
+                    : voiceState.isListening
                     ? 'bg-emerald-600 shadow-[0_0_6px_rgba(5,150,105,0.6)]'
                     : 'bg-[#821e25]'
                 }`}
               />
               <span className="text-[10px] font-cinzel uppercase tracking-wider text-[#7d481b] font-bold hidden xs:inline">
-                {voiceState.isListening ? 'LISTENING' : 'PAUSED'}
+                {holding
+                  ? talk === 'live' ? 'SPEAK NOW' : talk === 'starting' ? 'OPENING…' : 'HOLD SPACE'
+                  : voiceState.isListening ? 'LISTENING' : 'PAUSED'}
               </span>
             </div>
             <span className={`text-[9px] font-cormorant italic hidden sm:inline ${isMyTurn ? 'text-[#821e25] font-semibold' : 'text-[#7d481b]/70'}`}>
               {isMyTurn ? 'Your turn' : 'Opponent thinking'}
             </span>
           </div>
+
+          {/* Hold to talk (the tablet's Space bar) */}
+          {holding && (
+            <button
+              id="voice-hold-to-talk-btn"
+              type="button"
+              onPointerDown={(e) => {
+                e.preventDefault();
+                try { (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId); } catch {}
+                voiceControl.pressToTalk();
+              }}
+              onPointerUp={() => voiceControl.releaseToTalk()}
+              onPointerCancel={() => voiceControl.releaseToTalk()}
+              onContextMenu={(e) => e.preventDefault()}
+              style={{ touchAction: 'none' }}
+              className={`px-2.5 h-8 sm:h-9 rounded-xl text-[10px] font-cinzel font-bold uppercase tracking-wider select-none transition-all cursor-pointer ${
+                talk === 'live'
+                  ? 'bg-gradient-to-tr from-[#7d481b] to-[#a35e26] text-[#f7f2e7] shadow-[0_0_10px_rgba(5,150,105,0.55)] ring-2 ring-emerald-600/60'
+                  : talk === 'starting'
+                  ? 'bg-[#ede3d2] text-[#7d481b] border border-[#7d481b]/40'
+                  : 'bg-[#f4ece1] hover:bg-[#ede3d2] text-[#7d481b] border border-[#7d481b]/30'
+              }`}
+              title="Hold (or hold Space), say your move, then let go"
+            >
+              {talk === 'live' ? 'Speak' : 'Hold'}
+            </button>
+          )}
         </div>
 
         {/* 2. Central Spoken Text / Feedback Line */}
@@ -293,7 +338,7 @@ export const VoiceControlHUD: React.FC<VoiceControlHUDProps> = ({
               </span>
             ) : (
               <span className="text-[#7d481b]/80 text-[10px] sm:text-[11px] truncate font-cormorant italic">
-                Say <strong className="text-[#821e25]">"Move Pawn to D3"</strong> or <strong className="text-[#821e25]">"Knight to F3"</strong>
+                {holding ? 'Hold Space and say ' : 'Say '}<strong className="text-[#821e25]">"Move Pawn to D3"</strong> or <strong className="text-[#821e25]">"Knight to F3"</strong>
               </span>
             )}
           </div>
@@ -301,6 +346,16 @@ export const VoiceControlHUD: React.FC<VoiceControlHUDProps> = ({
 
         {/* 3. Action Controls: TTS Voice Audio, Help Guide & Minimize/Hide */}
         <div className="flex items-center gap-1">
+          {/* Hold to talk, or always listening */}
+          <button
+            id="voice-hold-mode-btn"
+            type="button"
+            onClick={handleToggleHoldMode}
+            className="px-1.5 py-1 rounded-lg border border-[#7d481b]/30 bg-[#f4ece1] text-[#7d481b] hover:text-[#821e25] text-[9px] font-cinzel font-bold uppercase tracking-wider transition-all cursor-pointer"
+            title={holdMode ? 'Hold to talk: the mic only listens while Space is held. Click to listen all the time' : 'Always listening. Click to talk only while holding Space'}
+          >
+            {holdMode ? 'Hold mode' : 'Open mic'}
+          </button>
           {/* TTS Audio Speech Feedback Toggle */}
           {toggleFeedback && (
             <button

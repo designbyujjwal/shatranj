@@ -156,6 +156,17 @@ class VoiceControlService {
   private hasLiveProvider = false;
   private recycleRequestedAt = 0;
   private silentSessions = 0;
+
+  // Hold to talk: a fresh listening session runs only while Space (or the bar's hold button) is held,
+  // so talk between moves (or a voice call with the rival) is never taken as a command
+  private pushToTalk = (() => {
+    try { return localStorage.getItem('spatial_chess_voice_hold_to_talk') !== 'false'; } catch { return true; }
+  })();
+  private talkWanted = false;   // held, or just let go and the last words are still arriving
+  private talkReleaseTimer: any = null;
+  private static readonly TALK_TAIL_MS = 450;   // keeps listening briefly after the key is let go, so the last word is not cut
+  private unfinished: { command: string; alternatives: string[] } | null = null;   // interim words not yet acted on
+  private talkListeners = new Set<(state: 'off' | 'idle' | 'starting' | 'live') => void>();
   /** The last 80 listening events, newest last; readable in the console as __shatranjVoiceControl.debugLog */
   public debugLog: string[] = [];
   private logEvent(what: string) {
@@ -166,6 +177,25 @@ class VoiceControlService {
 
   constructor() {
     this.checkSupport();
+    if (typeof window !== 'undefined') {
+      const typing = (e: KeyboardEvent) => {
+        const t = e.target as HTMLElement | null;
+        return !!t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable);
+      };
+      const isSpace = (e: KeyboardEvent) => e.code === 'Space' || e.key === ' ';
+      const mine = () => (globalThis as any).__shatranjVoiceControl === this;   // only the live copy after a code reload
+      window.addEventListener('keydown', (e) => {
+        if (!isSpace(e) || !mine() || !this.shouldBeActive || !this.pushToTalk || typing(e)) return;
+        e.preventDefault();   // no page scroll, no pressing the focused button
+        if (!e.repeat) this.pressToTalk();
+      }, true);
+      window.addEventListener('keyup', (e) => {
+        if (!isSpace(e) || !mine() || !this.shouldBeActive || !this.pushToTalk || typing(e)) return;
+        e.preventDefault();
+        this.releaseToTalk();
+      }, true);
+      window.addEventListener('blur', () => { if (mine() && this.talkWanted) this.releaseToTalk(); });
+    }
     if (typeof document !== 'undefined') {
       document.addEventListener('visibilitychange', () => {
         if (document.visibilityState === 'visible' && this.shouldBeActive) {
@@ -190,7 +220,89 @@ class VoiceControlService {
   }
 
   public getIsListening(): boolean {
-    return this.isListening;
+    // In hold-to-talk mode voice is "on" between presses too, though no session is running then
+    return this.pushToTalk ? this.shouldBeActive : this.isListening;
+  }
+
+  public getHoldToTalk(): boolean {
+    return this.pushToTalk;
+  }
+
+  /** Switches between hold-to-talk (Space) and always listening. */
+  public setHoldToTalk(on: boolean) {
+    if (on === this.pushToTalk) return;
+    this.pushToTalk = on;
+    try { localStorage.setItem('spatial_chess_voice_hold_to_talk', String(on)); } catch {}
+    this.logEvent(on ? 'mode: hold to talk' : 'mode: always listening');
+    this.talkWanted = false;
+    clearTimeout(this.talkReleaseTimer);
+    if (!this.shouldBeActive) { this.emitTalk(); return; }
+    if (on) {
+      if (this.recognition) { try { this.recognition.stop(); } catch {} }
+    } else {
+      this.createAndStartRecognition();
+    }
+    this.emitTalk();
+    this.onListeningChangeCallback?.(this.getIsListening());
+  }
+
+  /** 'off' voice is off, 'idle' waiting for Space, 'starting' the mic is opening, 'live' speak now. */
+  public getTalkState(): 'off' | 'idle' | 'starting' | 'live' {
+    if (!this.shouldBeActive) return 'off';
+    if (this.pushToTalk && !this.talkWanted) return 'idle';
+    if (this.isListening) return 'live';
+    return 'starting';
+  }
+
+  public onTalkStateChange(cb: (state: 'off' | 'idle' | 'starting' | 'live') => void): () => void {
+    this.talkListeners.add(cb);
+    return () => { this.talkListeners.delete(cb); };
+  }
+
+  private emitTalk() {
+    const state = this.getTalkState();
+    this.talkListeners.forEach((cb) => { try { cb(state); } catch {} });
+  }
+
+  /** Space (or the hold button) went down: open a fresh listening session for one command. */
+  public pressToTalk() {
+    if (!this.shouldBeActive || !this.pushToTalk) return;
+    clearTimeout(this.talkReleaseTimer);
+    this.talkReleaseTimer = null;
+    const resuming = this.talkWanted && this.recognition && this.isListening && !this.recycleRequestedAt;
+    this.talkWanted = true;
+    this.logEvent('talk: pressed');
+    // The player is about to speak: stop the herald, so its words are not heard as the answer
+    if (this.isSelfSpeaking && typeof window !== 'undefined' && window.speechSynthesis?.speaking) {
+      window.speechSynthesis.cancel();
+      this.isSelfSpeaking = false;
+    }
+    if (!resuming) {
+      if (this.recognition && this.recycleRequestedAt) this.isListening = false;   // the last press is still closing: start anew
+      this.createAndStartRecognition();
+    }
+    this.emitTalk();
+  }
+
+  /** Space was let go: hear the last word out, then close the session (its final words are acted on). */
+  public releaseToTalk() {
+    if (!this.talkWanted || this.talkReleaseTimer) return;
+    this.logEvent('talk: released');
+    this.talkReleaseTimer = setTimeout(() => {
+      this.talkReleaseTimer = null;
+      this.talkWanted = false;
+      const rec = this.recognition;
+      if (rec && this.isListening) {
+        this.recycleRequestedAt = Date.now();
+        try { rec.stop(); } catch {}
+      }   // still opening: onstart sees the key is up and stops it
+      this.emitTalk();
+    }, VoiceControlService.TALK_TAIL_MS);
+  }
+
+  /** A session should be running: always in always-listening mode, only while held in hold-to-talk mode. */
+  private wantsSession(): boolean {
+    return this.shouldBeActive && (!this.pushToTalk || this.talkWanted);
   }
 
   public setVoiceFeedbackEnabled(enabled: boolean) {
@@ -266,12 +378,15 @@ class VoiceControlService {
     this.logEvent('listen on');
 
     if (this.isFirstActivation) {
-      this.triggerFeedback('Microphone listening. Say your move (e.g. "Bishop to C4" or "Queen to F4")', 'info');
+      this.triggerFeedback(this.pushToTalk
+        ? 'Hold Space, say your move (e.g. "Bishop to C4"), then let go.'
+        : 'Microphone listening. Say your move (e.g. "Bishop to C4" or "Queen to F4")', 'info');
       this.isFirstActivation = false;
     }
 
     this.startWatchdog();
     this.createAndStartRecognition();
+    this.emitTalk();
     return true;
   }
 
@@ -283,7 +398,7 @@ class VoiceControlService {
     if (this.watchdogTimer) clearInterval(this.watchdogTimer);
 
     this.watchdogTimer = setInterval(() => {
-      if (!this.shouldBeActive) return;
+      if (!this.wantsSession()) return;   // hold to talk, key up: no session should run
 
       // A start that never confirmed (Chrome occasionally drops it): clear it so a fresh one can begin
       if (this.isStarting && Date.now() - this.startRequestedAt > 5000) {
@@ -342,7 +457,7 @@ class VoiceControlService {
   }
 
   private createAndStartRecognition() {
-    if (!this.shouldBeActive || this.isStarting) return;
+    if (!this.wantsSession() || this.isStarting) return;
     // Starting while the page is in the background fails; the visibility handler resumes on return
     if (typeof document !== 'undefined' && document.hidden) return;
 
@@ -396,7 +511,13 @@ class VoiceControlService {
         this.isStarting = false;
         this.consecutiveErrors = 0;
         this.isListening = true;
+        this.unfinished = null;
         this.onListeningChangeCallback?.(true);
+        if (this.pushToTalk && !this.talkWanted) {   // the key was let go before the mic opened
+          this.recycleRequestedAt = Date.now();
+          try { rec.stop(); } catch {}
+        }
+        this.emitTalk();
       };
 
       rec.onaudiostart = recordActivity;
@@ -459,6 +580,7 @@ class VoiceControlService {
             this.clearInterimTimer();
             this.processSpokenText(command, this.boundGetLegalMoves || (() => null), commandAlternatives);
           } else {
+            this.unfinished = { command, alternatives: commandAlternatives };
             this.considerInterim(i, text, command, commandAlternatives);
           }
         }
@@ -526,10 +648,21 @@ class VoiceControlService {
         this.isListening = false;
         this.isStarting = false;
 
+        // Hold to talk: words still unfinished when the session closed were the whole command
+        const unfinished = this.unfinished;
+        this.unfinished = null;
+        if (this.pushToTalk && unfinished && this.shouldBeActive) {
+          this.clearInterimTimer();
+          this.processSpokenText(unfinished.command, this.boundGetLegalMoves || (() => null), unfinished.alternatives);
+        }
+        if (this.pushToTalk) this.onTranscriptCallback?.('', '');   // the bar stops showing half-heard words
+        this.emitTalk();
+
         if (!this.shouldBeActive) {
           this.onListeningChangeCallback?.(false);
           return;
         }
+        if (!this.wantsSession()) return;   // hold to talk: the next press opens the next session
 
         // When the browser engine ends continuous recognition (e.g. after long silence),
         // restart smoothly after a short breather
@@ -591,6 +724,7 @@ class VoiceControlService {
     // An unfinished phrase is only taken early when it could be a whole answer (it names a square, or says
     // yes/no to a question); "Knight…" or "Knight to…" waits for the rest of the sentence
     if (!san) {
+      if (this.pushToTalk && this.talkWanted) return;   // hold to talk: letting go of the key says the phrase is finished
       const said = this.normalizeChessSpeech(command);
       const answersQuestion = (this.rivalAsk || this.hasOpenQuestion()) && !!this.yesOrNo(command);
       if (!/\b[a-h][1-8]\b/.test(said) && !answersQuestion) return;
@@ -622,6 +756,7 @@ class VoiceControlService {
     if (index !== this.handledResultIndex) this.handledText = '';
     this.handledResultIndex = index;
     this.handledText = fullText;
+    this.unfinished = null;
   }
 
   /** Letters and digits only, for comparing a transcript with its later revisions. */
@@ -696,6 +831,10 @@ class VoiceControlService {
     this.shouldBeActive = false;
     this.isListening = false;
     this.isStarting = false;
+    this.talkWanted = false;
+    clearTimeout(this.talkReleaseTimer);
+    this.talkReleaseTimer = null;
+    this.unfinished = null;
     this.isFirstActivation = true;
     this.consecutiveErrors = 0;
     clearTimeout(this.restartTimer);
@@ -727,6 +866,7 @@ class VoiceControlService {
     }
 
     this.onListeningChangeCallback?.(false);
+    this.emitTalk();
   }
 
   public toggleListening(getLegalChessMoves?: () => ReturnType<Chess['moves']> | null): boolean {
@@ -1845,7 +1985,7 @@ export const voiceControl = new VoiceControlService();
 // The new copy takes over: same game callbacks, and it keeps listening if the old one was
 if (previousVoiceControl) {
   const v = voiceControl as any;
-  for (const key of ['onMoveCallback', 'onCommandCallback', 'onFeedbackCallback', 'onTranscriptCallback', 'onListeningChangeCallback', 'boundGetLegalMoves', 'isInCheck', 'voiceFeedbackEnabled']) {
+  for (const key of ['onMoveCallback', 'onCommandCallback', 'onFeedbackCallback', 'onTranscriptCallback', 'onListeningChangeCallback', 'boundGetLegalMoves', 'isInCheck', 'voiceFeedbackEnabled', 'talkListeners']) {
     v[key] = previousVoiceControl[key];
   }
   if (previousWasListening) voiceControl.startListening();

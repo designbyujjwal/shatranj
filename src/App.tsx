@@ -209,10 +209,10 @@ export default function App() {
   // A "choose a new password" email lands here: open the account page at that step
   useEffect(() => { if (account.recovering) setAccountOpen(true); }, [account.recovering]);
   // Back from Google/Facebook with an error, or signed up there without a username yet: show the account page
-  useEffect(() => { if (account.returnError) setAccountOpen(true); }, [account.returnError]);
+  useEffect(() => { if (account.returnError && !showOnboarding) setAccountOpen(true); }, [account.returnError]);   // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     const p = account.profile;
-    if (!p || !isStandInUsername(p.username) || sessionStorage.getItem('shatranj_asked_username')) return;
+    if (!p || showOnboarding || !isStandInUsername(p.username) || sessionStorage.getItem('shatranj_asked_username')) return;   // at the study the book asks instead
     sessionStorage.setItem('shatranj_asked_username', '1');
     setAccountOpen(true);
   }, [account.profile]);

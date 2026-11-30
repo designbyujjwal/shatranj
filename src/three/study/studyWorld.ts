@@ -3,7 +3,7 @@
  * post-processing, generated from experiments/study/index.html by experiments/tools/make-study-module.mjs.
  * Edit the prototype and regenerate rather than editing this file by hand. */
 import * as THREE from 'three';
-import { supabase, fetchProfile, signIn, signUp, signOut, signInWithProvider, sendPasswordReset, usernameAvailable, fetchEnabledProviders, friendlyError, USERNAME_RULE } from '../../services/account';
+import { supabase, fetchProfile, signIn, signUp, signOut, signInWithProvider, sendPasswordReset, usernameAvailable, fetchEnabledProviders, friendlyError, USERNAME_RULE, RETURN_ERROR, isStandInUsername, updateProfile } from '../../services/account';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { RectAreaLightUniformsLib } from 'three/examples/jsm/lights/RectAreaLightUniformsLib.js';
@@ -943,6 +943,7 @@ export function createStudyWorld(opts: StudyOptions) {
     const e = sel.entry, sub = ledger.sub, seals = ledger.providers;
     const top = seals.length ? (seals.length > 1 ? 740 : 615) : 400;   // fields start below whichever seals exist
     if (e === 'guest') return { fields: [], seals: [], status: 700 };
+    if (sub === 'username') return { fields: [['USERNAME', 'ledgerUsername', 640], ['NAME SHOWN TO RIVALS', 'ledgerDisplay', 820]], seals: [], status: 930 };
     if (e === 'signin' && sub === 'forgot') return { fields: [['EMAIL', 'ledgerEmail', 520]], seals: [], status: 660 };
     if (e === 'signin' && !sub) return { fields: [['EMAIL', 'ledgerEmail', top + 150], ['PASSWORD', 'ledgerPassword', top + 330]], seals, status: top + 520, forgot: top + 420 };
     if (e === 'signup' && !sub) return { fields: [['USERNAME', 'ledgerUsername', top + 150], ['NAME SHOWN TO RIVALS', 'ledgerDisplay', top + 330], ['EMAIL', 'ledgerEmail', top + 510], ['PASSWORD · AT LEAST 8 LETTERS', 'ledgerPassword', top + 690]], seals, status: top + 800 };
@@ -959,16 +960,20 @@ export function createStudyWorld(opts: StudyOptions) {
     const { w: W, h: H } = PAGE_PX, cx = W / 2, e = sel.entry, sub = ledger.sub;
     return drawCanvas(W, H, (c) => {
       pageChrome(c, { folio: 'PROEM', motto: '✦ THE OATH OF ENTRY ✦', side: 'RIGHT PAGE', pageNo: 'ii', footer: 'THE OATH OF ENTRY', gutterRight: false, seed: 29 });
-      const head = sub === 'sent' ? 'A LETTER IS ON ITS WAY' : sub === 'forgot' ? 'A LOST PASSWORD' : e === 'signin' ? 'RETURN TO THE LEDGER' : e === 'signup' ? 'ENLISTMENT' : e === 'guest' ? 'A GUEST AT THE TABLE' : 'THE OATH OF ENTRY';
+      const head = sub === 'username' ? 'YOUR NAME IN THE LEDGER' : sub === 'sent' ? 'A LETTER IS ON ITS WAY' : sub === 'forgot' ? 'A LOST PASSWORD' : e === 'signin' ? 'RETURN TO THE LEDGER' : e === 'signup' ? 'ENLISTMENT' : e === 'guest' ? 'A GUEST AT THE TABLE' : 'THE OATH OF ENTRY';
       sectionLabel(c, 'II.', head, 230);
       c.textAlign = 'left'; c.fillStyle = INKC.body; c.font = 'italic 500 37px "EB Garamond", serif';
-      const lead = sub === 'sent' ? (ledger.sentWhat === 'reset' ? 'Follow the link in it to choose a new password.' : 'Open it and follow the link to seal your enlistment.')
+      const lead = sub === 'username' ? 'One last line before the first chapter.' : sub === 'sent' ? (ledger.sentWhat === 'reset' ? 'Follow the link in it to choose a new password.' : 'Open it and follow the link to seal your enlistment.')
         : sub === 'forgot' ? 'We will send a letter to choose a new one.'
         : e === 'signin' ? 'Sign in with your seal or by letter.' : e === 'signup' ? 'Enlist with your seal or by letter.'
         : e === 'guest' ? 'Welcome, guest. The page turns to your first chapter.' : 'Choose how you will enter, and the oath is written here.';
       c.fillText(lead, 130, 288);
       rule(c, 335);
       const L = ledgerLayout();
+      if (sub === 'username') {
+        c.fillStyle = INKC.body; c.font = 'italic 500 38px "EB Garamond", serif';
+        leftWrap(c, `Signed in as ${acct.session?.user?.email || 'you'}. Choose the username rivals will find you by.`, 130, 420, 1010, 52);
+      }
       if (sub === 'sent') {
         c.fillStyle = INKC.dark; c.font = '600 44px "EB Garamond", serif'; leftWrap(c, 'Sent to ' + ledger.sentTo, 130, 440, 1010, 56);
         c.fillStyle = INKC.body; c.font = 'italic 500 38px "EB Garamond", serif';
@@ -1851,7 +1856,7 @@ export function createStudyWorld(opts: StudyOptions) {
     },
     {   // the ledger: first spread for a player who is not signed in
       title: 'The ledger of players',
-      cta: () => ledger.busy ? 'SEALING…' : ledger.sub === 'sent' ? 'PLAY AS A GUEST  ›' : ledger.sub === 'forgot' ? 'SEND THE LETTER' : sel.entry === 'signin' ? 'SIGN IN  ›' : sel.entry === 'signup' ? 'ENLIST  ›' : 'TURN THE PAGE  ›',
+      cta: () => ledger.busy ? 'SEALING…' : ledger.sub === 'username' ? 'SEAL MY NAME  ›' : ledger.sub === 'sent' ? 'PLAY AS A GUEST  ›' : ledger.sub === 'forgot' ? 'SEND THE LETTER' : sel.entry === 'signin' ? 'SIGN IN  ›' : sel.entry === 'signup' ? 'ENLIST  ›' : 'TURN THE PAGE  ›',
       draw: { left: () => drawLedgerLeft(), right: () => drawLedgerRight() },
       regions: () => {
         const L = ledgerLayout();
@@ -1871,6 +1876,7 @@ export function createStudyWorld(opts: StudyOptions) {
         if (ledger.busy) return 'SEALING…';
         if (ledger.sub === 'sent') return null;
         const v = (id) => (document.getElementById(id)?.value || '').trim();
+        if (ledger.sub === 'username') return !USERNAME_RULE.test(v('ledgerUsername')) ? 'CHOOSE A USERNAME' : (ledger.nameNote && !ledger.nameNote.ok) ? 'THAT USERNAME IS TAKEN' : !v('ledgerDisplay') ? 'WRITE YOUR NAME' : null;
         if (!sel.entry) return 'CHOOSE HOW TO ENTER';
         if (ledger.sub === 'forgot') return v('ledgerEmail') ? null : 'WRITE YOUR EMAIL';
         if (sel.entry === 'signin') return !v('ledgerEmail') ? 'WRITE YOUR EMAIL' : !document.getElementById('ledgerPassword').value ? 'WRITE YOUR PASSWORD' : null;
@@ -2078,6 +2084,17 @@ export function createStudyWorld(opts: StudyOptions) {
   }
   function ledgerSubmit() {
     if (ledger.busy || turning) return;
+    if (ledger.sub === 'username') {
+      ledgerRun(async () => {
+        const username = fieldVal('ledgerUsername'), shown = fieldVal('ledgerDisplay');
+        if (!(await usernameAvailable(username))) throw new Error('duplicate key');
+        await updateProfile(acct.profile.id, { username, display_name: shown });
+        await loadAccount();
+        ledgerSay(`Welcome to the ledger, ${shown}.`, true);
+        setTimeout(leaveLedger, 700);
+      });
+      return;
+    }
     if (ledger.sub === 'sent' || sel.entry === 'guest') { leaveLedger(); return; }
     if (ledger.sub === 'forgot') {
       ledgerRun(async () => { const email = fieldVal('ledgerEmail'); await sendPasswordReset(email); Object.assign(ledger, { sub: 'sent', sentTo: email, sentWhat: 'reset' }); ledgerSay(''); });
@@ -2133,6 +2150,26 @@ export function createStudyWorld(opts: StudyOptions) {
     if (!bookOpen && !profile.on) { order = baseOrder(); if (!order.includes(spreadIdx)) spreadIdx = order[0]; }
     if (spreadTex[1].left) pageTexture(1, 'left', true);   // "Inscribe your army…, NAME"
     for (const side of ['left', 'right']) if (spreadTex[RANK][side]) pageTexture(RANK, side, true);
+  }
+  // Back from Google or Facebook (or a failed attempt): open the book on the right page instead of leaving the player on the landing
+  async function resumeAfterProvider() {
+    let via = null; try { via = sessionStorage.getItem('shatranj_oauth'); sessionStorage.removeItem('shatranj_oauth'); } catch { /* private mode */ }
+    if (!via && !RETURN_ERROR) return;
+    if (opts.startInGame || mode !== 'landing') return;   // came back mid-game: the pop-up there handles it
+    await loadAccount();
+    if (acct.session && acct.profile) {
+      if (isStandInUsername(acct.profile.username)) {
+        Object.assign(sel, { entry: 'signup' }); Object.assign(ledger, { sub: 'username', status: '' });
+        document.getElementById('ledgerDisplay').value = acct.profile.display_name || '';
+        document.getElementById('ledgerUsername').value = '';
+        order = [LEDGER, RANK, 0, 1]; spreadIdx = LEDGER;
+      } else { order = baseOrder(); spreadIdx = RANK; }
+    } else {
+      Object.assign(sel, { entry: sel.entry || 'signin' }); Object.assign(ledger, { sub: null, status: RETURN_ERROR || 'The sign-in did not finish. Please try again.', statusOk: false });
+      order = baseOrder(); spreadIdx = LEDGER; bookHint.textContent = ledger.status;
+    }
+    for (const side of ['left', 'right']) if (spreadTex[LEDGER][side]) pageTexture(LEDGER, side, true);
+    enterBook();
   }
   const authSub = supabase.auth.onAuthStateChange((event) => {
     if (event === 'SIGNED_IN' || event === 'SIGNED_OUT' || event === 'USER_UPDATED' || event === 'INITIAL_SESSION') setTimeout(() => { if (!disposed) loadAccount(); }, 0);
@@ -2219,6 +2256,7 @@ export function createStudyWorld(opts: StudyOptions) {
     await renderer.compileAsync(scene, camera).catch(() => {});
     if (disposed) return;
     ready = true;
+    resumeAfterProvider();
   }
   // Falloff, shadow cameras and rect-light size do not follow a parent's scale, so correct them once
   function scaleLights() {

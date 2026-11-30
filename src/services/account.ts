@@ -39,11 +39,26 @@ export function friendlyError(err: unknown): string {
   if (/rate limit|too many/i.test(msg)) return 'Too many tries just now. Please wait a few minutes and try again.';
   if (/invalid email|unable to validate email/i.test(msg)) return 'That email address does not look right.';
   if (/duplicate key|profiles_username_lower_idx/i.test(msg)) return 'That username is already taken.';
+  if (/exchange external code|unexpected_failure|server_error/i.test(msg)) return 'Google or Facebook could not confirm the sign-in. Please try again in a moment.';
   if (/provider is not enabled|unsupported provider/i.test(msg)) return 'That sign-in option is not switched on yet. Use email for now.';
   if (/access_denied|cancel/i.test(msg)) return 'Sign-in was cancelled.';
   if (/failed to fetch|network/i.test(msg)) return 'Could not reach the server. Check your connection.';
   return msg || 'Something went wrong. Please try again.';
 }
+
+// A Google/Facebook/email link that came back with an error: read once, then cleared from the address bar
+export const RETURN_ERROR: string = (() => {
+  if (typeof window === 'undefined') return '';
+  const h = new URLSearchParams(window.location.hash.replace(/^#/, ''));
+  const q = new URLSearchParams(window.location.search);
+  let raw = h.get('error_description') || q.get('error_description') || h.get('error') || q.get('error') || '';
+  if (!raw) return '';
+  try { raw = decodeURIComponent(raw.replace(/\+/g, ' ')); } catch { /* already plain */ }
+  for (const k of ['error', 'error_code', 'error_description']) q.delete(k);
+  const rest = q.toString();
+  history.replaceState(null, '', window.location.pathname + (rest ? '?' + rest : ''));
+  return friendlyError(raw);
+})();
 
 export async function usernameAvailable(name: string): Promise<boolean> {
   if (!USERNAME_RULE.test(name)) return false;
@@ -76,6 +91,7 @@ export type SocialProvider = 'google' | 'facebook';
 
 // Leaves the page for Google's or Facebook's own sign-in, which then sends the player back here signed in
 export async function signInWithProvider(provider: SocialProvider) {
+  try { sessionStorage.setItem('shatranj_oauth', provider); } catch { /* private mode */ }
   const { error } = await supabase.auth.signInWithOAuth({
     provider,
     options: { redirectTo: returnUrl(), ...(provider === 'facebook' ? { scopes: 'email' } : {}) },
@@ -142,12 +158,7 @@ export function useAccount(): AccountState {
   const [session, setSession] = useState<Session | null>(null);
   const [profile, setProfile] = useState<PlayerProfile | null>(null);
   const [recovering, setRecovering] = useState(false);
-  const [returnError] = useState<string>(() => {
-    const h = new URLSearchParams(window.location.hash.replace(/^#/, ''));
-    const q = new URLSearchParams(window.location.search);
-    const raw = h.get('error_description') || q.get('error_description') || h.get('error') || q.get('error') || '';
-    return raw ? friendlyError(raw.replace(/\+/g, ' ')) : '';
-  });
+  const returnError = RETURN_ERROR;
 
   const load = async (s: Session | null) => {
     if (!s) { setProfile(null); return; }

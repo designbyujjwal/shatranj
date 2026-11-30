@@ -3,7 +3,7 @@
  * post-processing, generated from experiments/study/index.html by experiments/tools/make-study-module.mjs.
  * Edit the prototype and regenerate rather than editing this file by hand. */
 import * as THREE from 'three';
-import { supabase, fetchProfile, signIn, signUp, signOut, signInWithProvider, sendPasswordReset, usernameAvailable, fetchEnabledProviders, friendlyError, USERNAME_RULE, RETURN_ERROR, isStandInUsername, updateProfile } from '../../services/account';
+import { supabase, fetchProfile, signIn, signUp, signOut, signInWithProvider, sendPasswordReset, usernameAvailable, fetchEnabledProviders, friendlyError, USERNAME_RULE, RETURN_ERROR, isStandInUsername, updateProfile, deleteAccount } from '../../services/account';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { RectAreaLightUniformsLib } from 'three/examples/jsm/lights/RectAreaLightUniformsLib.js';
@@ -26,7 +26,7 @@ const STUDY_CSS = "  #study-ui {\n    color-scheme: dark;\n    --crimson: #7d0c1
 const STUDY_MARKUP = "<div id=\"veil\"><span>LIGHTING THE LAMP</span></div>\n\n<div class=\"modes\">\n  <button data-mode=\"landing\" class=\"active\">Landing</button>\n  <button data-mode=\"book\">Book</button>\n  <button data-mode=\"game\">In-game</button>\n</div>\n\n<div id=\"landing\">\n  <h1 class=\"brand\"><img src=\"%BASE%shatranj-logo-full.png\" alt=\"Shatranj, the royal game\" /></h1>\n  <div class=\"tagline\">Play with Gesture · Command by Voice · Beyond VR</div>\n  <p id=\"welcome\" class=\"welcome gone\">Welcome back, <b id=\"welcomeName\">commander</b></p>\n  <button class=\"join\" id=\"join\">JOIN BATTLE</button>\n  <button type=\"button\" class=\"acct-link gone\" id=\"notYou\">Not you? Sign out</button>\n</div>\n\n<div id=\"ledgerFields\" class=\"hidden\">\n  <input id=\"ledgerUsername\" class=\"quill\" autocomplete=\"username\" autocapitalize=\"none\" spellcheck=\"false\" maxlength=\"20\" />\n  <input id=\"ledgerDisplay\" class=\"quill\" autocomplete=\"nickname\" maxlength=\"30\" />\n  <input id=\"ledgerEmail\" class=\"quill\" type=\"email\" autocomplete=\"email\" autocapitalize=\"none\" spellcheck=\"false\" />\n  <input id=\"ledgerPassword\" class=\"quill\" type=\"password\" autocomplete=\"current-password\" />\n  <input id=\"player-name\" class=\"quill\" maxlength=\"24\" autocomplete=\"nickname\" />\n</div>\n\n<div id=\"bookUI\" class=\"hidden\" aria-hidden=\"true\">\n  <button id=\"bookBack\" class=\"book-back\">← Back</button>\n  <header class=\"book-head\">\n    <h2>Choose your control style</h2>\n    <p id=\"bookHint\" class=\"sr-only\" aria-live=\"polite\">Tap the Voice Commands page or the Hand Gestures page to choose.</p>\n  </header>\n  <div class=\"book-foot\">\n    <button id=\"bookConfirm\" class=\"join book-confirm\" disabled>TAP A PAGE TO CHOOSE</button>\n  </div>\n  <div id=\"bookPicks\" class=\"sr-only\" role=\"group\" aria-label=\"Choices on this page\"></div>\n</div>\n\n<div id=\"hud\" class=\"hidden\">\n  <div class=\"card opp\"><div class=\"seal\">♚</div><div><b>GRAND VIZIER</b><small>Royal Engine · ~1900</small></div></div>\n  <div class=\"card moves\"><h3>THE CHRONICLE</h3><ol id=\"movelist\"></ol></div>\n  <div class=\"status\"><span class=\"dot\"></span><span id=\"statusText\">White to move</span><button id=\"back\">Leave table</button></div>\n</div>\n";
 const FONTS_HREF = 'https://fonts.googleapis.com/css2?family=Cinzel:wght@500;600;700&family=Cormorant+Garamond:ital,wght@0,500;0,600;1,500&family=EB+Garamond:ital,wght@0,400;0,500;0,600;1,400;1,500&family=Pinyon+Script&display=swap';
 
-export type StudyOrder = 'reset' | 'howto' | 'signout';
+export type StudyOrder = 'reset' | 'howto' | 'signout' | 'enlist';
 /** The match as it stands, written into the profile chapter when it is opened from the game. */
 export interface StudyProfileState { name: string; side: 'w' | 'b'; control: 'voice' | 'gesture' | 'mouse'; format: 'vs-bot' | 'two-player' | 'online'; difficulty: string | null; moves: number; }
 export interface StudySelection { control: 'voice' | 'gesture' | 'mouse'; side: 'w' | 'b'; format: 'vs-bot' | 'two-player' | 'online'; difficulty: 'easy' | 'medium' | 'hard' | null; roomId: string; name: string; }
@@ -1058,6 +1058,36 @@ export function createStudyWorld(opts: StudyOptions) {
     });
   }
 
+  const EDIT_LINKS = { signout: [130, 1480, 560, 1560], delete: [700, 1480, 1140, 1560], keep: [130, 1640, 700, 1720] };
+  function drawEditRight() {
+    const { w: W, h: H } = PAGE_PX;
+    return drawCanvas(W, H, (c) => {
+      pageChrome(c, { folio: 'FOLIO VII', motto: '✦ YOUR DETAILS ✦', side: 'RIGHT PAGE', pageNo: 7, footer: 'YOUR DETAILS', gutterRight: false, seed: 53 });
+      const del = ledger.sub === 'confirmDelete';
+      sectionLabel(c, 'II.', del ? 'STRIKE FROM THE LEDGER' : 'YOUR DETAILS', 230);
+      c.textAlign = 'left'; c.fillStyle = INKC.body; c.font = 'italic 500 37px "EB Garamond", serif';
+      c.fillText(del ? 'This cannot be undone.' : 'Change how you appear in the ledger.', 130, 288);
+      rule(c, 335);
+      if (del) {
+        c.fillStyle = INKC.crimson; c.font = 'italic 500 40px "EB Garamond", serif';
+        leftWrap(c, 'Your account, your username, your rating and your record will be removed for good. Press the button below to confirm, or keep your account.', 130, 430, 1010, 54);
+        c.font = 'italic 500 36px "EB Garamond", serif'; c.fillText('Keep my account', 130, (EDIT_LINKS.keep[1] + EDIT_LINKS.keep[3]) / 2);
+      } else {
+        c.fillStyle = INKC.body; c.font = 'italic 500 36px "EB Garamond", serif'; c.fillText('Signed in as ' + (acct.session?.user?.email || ''), 130, 420);
+        for (const [label, id, y] of editFields()) {
+          c.textAlign = 'left'; c.fillStyle = INKC.crimson; c.font = '600 27px Cinzel, serif'; spacedText(c, label, 130, y - FIELD_H - 10, 4, 'left');
+          if (id === 'ledgerUsername' && ledger.nameNote) { c.textAlign = 'right'; c.fillStyle = ledger.nameNote.ok ? '#2f5a1e' : INKC.crimson; c.font = 'italic 500 32px "EB Garamond", serif'; c.fillText(ledger.nameNote.text, W - 130, y - FIELD_H - 10); }
+          rule(c, y, .6);
+        }
+        rule(c, 1420, .3);
+        c.textAlign = 'left'; c.fillStyle = INKC.crimson; c.font = 'italic 500 38px "EB Garamond", serif'; c.fillText('Sign out', 130, 1520);
+        c.textAlign = 'right'; c.fillStyle = INKC.muted; c.fillText('Delete my account', 1140, 1520);
+      }
+      if (ledger.status) { c.textAlign = 'left'; c.fillStyle = ledger.statusOk ? '#2f5a1e' : INKC.crimson; c.font = 'italic 500 38px "EB Garamond", serif'; leftWrap(c, ledger.status, 130, del ? 1820 : 940, 1010, 50); }
+    });
+  }
+  const editFields = () => [['USERNAME', 'ledgerUsername', 640], ['NAME SHOWN TO RIVALS', 'ledgerDisplay', 830]];
+
   // ---------- Profile spread (opened from the game): the commander's record and standing orders ----------
   const CONTROL_NAME = { mouse: 'Pointer & touch', gesture: 'Hand gestures', voice: 'Voice commands' };
   const ORDER_OPTS = [
@@ -1065,6 +1095,7 @@ export function createStudyWorld(opts: StudyOptions) {
     { value: 'howto', cy: 990, icon: 'scroll', title: 'RULES OF PLAY', desc: 'Open the codex on moves, gestures and spoken commands.', tag: 'HOW TO PLAY', label: 'Open the rules of play' },
     { value: 'signout', cy: 1420, icon: 'pawn-w', title: 'LEAVE THE STUDY', desc: 'Sign out and return to the entrance hall.', tag: 'ENDS YOUR SESSION', label: 'Sign out' },
   ];
+  const PROFILE_LINK_Y = 1690, PROFILE_LINK_RECT = [250, 1630, 1020, 1750];
   const ROW_SIZES = { title: 50, titleUp: 86, desc: 40, descUp: 18, lh: 50, tagDown: 98 };
   function drawProfilePage(st, who) {
     const { w: W, h: H } = PAGE_PX, cx = W / 2;
@@ -1073,24 +1104,31 @@ export function createStudyWorld(opts: StudyOptions) {
       c.save(); c.translate(cx, 340); c.scale(1.45, 1.45); drawMark(c, st.side === 'b' ? 'pawn-b' : 'pawn-w', 0, 0); c.restore();
       c.textAlign = 'center'; c.textBaseline = 'middle';
       c.fillStyle = INKC.crimson; c.font = '600 33px Cinzel, serif'; spacedText(c, '— COMMANDER OF RECORD —', cx, 560, 6);
-      const name = (who.name || 'Grandmaster').toUpperCase();
+      const acc = acct.profile;
+      const name = (acc?.display_name || who.name || 'Grandmaster').toUpperCase();
       let size = 84; c.font = `700 ${size}px Cinzel, serif`;
       while (size > 44 && c.measureText(name).width > 980) { size -= 4; c.font = `700 ${size}px Cinzel, serif`; }
       c.fillStyle = INKC.dark; c.fillText(name, cx, 652);
       c.fillStyle = INKC.body; c.font = 'italic 500 43px "EB Garamond", serif';
-      c.fillText(`Commander of the ${st.side === 'b' ? 'Black' : 'White'} Vanguard`, cx, 738);
+      c.fillText(acc ? `@${acc.username}  ·  ${st.side === 'b' ? 'Black' : 'White'} Vanguard` : `Commander of the ${st.side === 'b' ? 'Black' : 'White'} Vanguard`, cx, 738);
       rule(c, 830, .35, 330, W - 330); c.fillStyle = '#b4893a'; c.save(); c.translate(cx, 830); c.rotate(Math.PI / 4); c.fillRect(-7, -7, 14, 14); c.restore();
       const fmt = FORMAT_OPTS.find(o => o.value === st.format), depth = DEPTH_OPTS.find(o => o.value === st.difficulty);
       const rival = st.format === 'two-player' ? 'A commander at this table' : st.format === 'online' ? 'A distant rival, by courier' : depth ? `${depth.label} engine` : 'Master engine';
-      const rows = [['ARMY', st.side === 'b' ? 'Black Vanguard' : 'White Vanguard'], ['FORMAT', fmt ? fmt.label : '—'], ['RIVAL', rival], ['CONTROL', CONTROL_NAME[st.control] || '—'], ['MOVES RECORDED', String(who.moves || 0)]];
+      const rows = acc
+        ? [['RATING', ledger.standing ? `${acc.rating}  ·  rank ${ledger.standing.rank} of ${ledger.standing.total}` : String(acc.rating)], ['WON · LOST · DRAWN', `${acc.wins} · ${acc.losses} · ${acc.draws}`], ['FORMAT', fmt ? fmt.label : '—'], ['CONTROL', CONTROL_NAME[st.control] || '—'], ['MOVES RECORDED', String(who.moves || 0)]]
+        : [['ARMY', st.side === 'b' ? 'Black Vanguard' : 'White Vanguard'], ['FORMAT', fmt ? fmt.label : '—'], ['RIVAL', rival], ['CONTROL', CONTROL_NAME[st.control] || '—'], ['MOVES RECORDED', String(who.moves || 0)]];
       rows.forEach(([k, v], i) => {
         const y = 940 + i * 140;
         c.fillStyle = INKC.crimson; c.font = '600 29px Cinzel, serif'; spacedText(c, k, 130, y, 5, 'left');
         c.fillStyle = INKC.dark; c.font = '600 46px "EB Garamond", serif'; c.textAlign = 'right'; c.fillText(v, W - 130, y);
         rule(c, y + 62, .3);
       });
-      c.textAlign = 'center'; c.fillStyle = INKC.body; c.font = 'italic 500 39px "EB Garamond", serif';
-      wrapCentered(c, 'Turn back a page to change your control style or to configure the match.', cx, 1700, 940, 54);
+      // the one way to the account: edit your details, or (for a guest) enlist
+      const link = acc ? 'Edit your details  ›' : 'Enlist in the ledger  ›';
+      c.textAlign = 'center'; c.fillStyle = INKC.crimson; c.font = 'italic 600 46px "EB Garamond", serif'; c.fillText(link, cx, PROFILE_LINK_Y);
+      const lw = c.measureText(link).width; rule(c, PROFILE_LINK_Y + 34, .55, cx - lw / 2, cx + lw / 2);
+      c.fillStyle = INKC.muted; c.font = 'italic 500 34px "EB Garamond", serif';
+      c.fillText(acc ? 'Username, name shown to rivals, sign out.' : 'Keep your rank and record on every device.', cx, PROFILE_LINK_Y + 100);
     });
   }
   function drawOrdersPage() {
@@ -1822,7 +1860,7 @@ export function createStudyWorld(opts: StudyOptions) {
   // ---- Selections, spreads and their clickable regions (in page-canvas pixels) ----
   const sel = { control: null, side: null, format: null, difficulty: null, copied: false, entry: null };
   // The ledger (sign-in spread): what is being written, what came back, and who is signed in
-  const LEDGER = 3, RANK = 4;
+  const LEDGER = 3, EDIT = 4, RANK = 5;
   const ledger = { sub: null, status: '', statusOk: false, busy: false, sentTo: '', sentWhat: 'confirm', nameNote: null, providers: [], standing: null };
   const acct = { session: null, profile: null };
   const ROOM_ID = (() => { const A = ['royal', 'clever', 'swift', 'grand', 'valiant', 'noble', 'silent', 'bold'], B = ['knight', 'bishop', 'rook', 'queen', 'king', 'pawn', 'gambit', 'castle']; return `${A[Math.floor(Math.random() * A.length)]}-${B[Math.floor(Math.random() * B.length)]}-${Math.floor(10 + Math.random() * 90)}`; })();
@@ -1851,7 +1889,7 @@ export function createStudyWorld(opts: StudyOptions) {
     {   // only reached from the game's Profile button
       title: 'Commander’s profile', cta: 'APPLY · RETURN TO BOARD',
       draw: { left: () => drawProfilePage(sel, profile), right: () => drawOrdersPage() },
-      regions: () => ({ left: [], right: ORDER_OPTS.map(o => ({ action: o.value, rect: [130, o.cy - 190, 1140, o.cy + 190], label: o.label })) }),
+      regions: () => ({ left: [{ action: acct.profile ? 'edit' : 'enlist', rect: PROFILE_LINK_RECT, label: acct.profile ? 'Edit your details' : 'Enlist in the ledger' }], right: ORDER_OPTS.map(o => ({ action: o.value, rect: [130, o.cy - 190, 1140, o.cy + 190], label: o.label })) }),
       missing: () => null,
     },
     {   // the ledger: first spread for a player who is not signed in
@@ -1886,6 +1924,22 @@ export function createStudyWorld(opts: StudyOptions) {
           return !v('ledgerEmail') ? 'WRITE YOUR EMAIL' : document.getElementById('ledgerPassword').value.length < 8 ? 'A PASSWORD OF 8 OR MORE' : null;
         }
         return null;
+      },
+    },
+    {   // the account's details, reached from the profile chapter
+      title: 'Your details',
+      cta: () => ledger.busy ? 'SEALING…' : ledger.sub === 'confirmDelete' ? 'DELETE MY ACCOUNT FOR GOOD' : 'SAVE MY DETAILS',
+      draw: { left: () => drawRankLeft(), right: () => drawEditRight() },
+      regions: () => ({ left: [], right: ledger.sub === 'confirmDelete'
+        ? [{ action: 'keep', rect: EDIT_LINKS.keep, label: 'Keep my account' }]
+        : [{ action: 'signout', rect: EDIT_LINKS.signout, label: 'Sign out' }, { action: 'delete', rect: EDIT_LINKS.delete, label: 'Delete my account' }] }),
+      missing: () => {
+        if (ledger.busy) return 'SEALING…';
+        if (ledger.sub === 'confirmDelete') return null;
+        const u = fieldVal('ledgerUsername');
+        if (!USERNAME_RULE.test(u)) return 'CHOOSE A USERNAME';
+        if (ledger.nameNote && !ledger.nameNote.ok) return 'THAT USERNAME IS TAKEN';
+        return fieldVal('ledgerDisplay') ? null : 'WRITE YOUR NAME';
       },
     },
     {   // a signed-in player's rank and the standings
@@ -1927,7 +1981,7 @@ export function createStudyWorld(opts: StudyOptions) {
     for (const side of ['left', 'right']) if (spreadTex[1][side]) pageTexture(1, side, true);
     profileHooks.closed?.(after);
   }
-  function bookBackClick() { if (bookOpen && order.indexOf(spreadIdx) > 0) turnPage(-1); else closeBook(profile.on ? 'game' : 'landing'); }
+  function bookBackClick() { if (spreadIdx === EDIT) { leaveEdit(); return; } if (bookOpen && order.indexOf(spreadIdx) > 0) turnPage(-1); else closeBook(profile.on ? 'game' : 'landing'); }
   let spreadIdx = 0;
   const spreadTex = SPREADS.map(() => ({}));
   function pageTexture(s, side, redraw) {   // each spread's page artwork, drawn once and redrawn in place when its wording changes
@@ -1962,7 +2016,7 @@ export function createStudyWorld(opts: StudyOptions) {
   function updateCta() {
     const S = SPREADS[spreadIdx], miss = S.missing();
     confirmBtn.disabled = !!miss || turning || ledger.busy;
-    confirmBtn.textContent = miss || (spreadIdx === LEDGER ? S.cta() : !isLast() ? 'TURN THE PAGE  ›' : S.cta);
+    confirmBtn.textContent = miss || (typeof S.cta === 'function' ? S.cta() : !isLast() ? 'TURN THE PAGE  ›' : S.cta);
     // keyboard and screen-reader access: one real button per choice on this spread
     const R = S.regions(), all = [...R.left, ...R.right];
     pickGroup.innerHTML = '';
@@ -1978,6 +2032,8 @@ export function createStudyWorld(opts: StudyOptions) {
       return;
     }
     if (spreadIdx === LEDGER && r.action) { ledgerAction(r.action); return; }
+    if (spreadIdx === EDIT && r.action) { editAction(r.action); return; }
+    if (r.action === 'edit') { openEdit(); return; }
     if (r.action) { profile.after = r.action; closeBook('game'); return; }   // a standing order: back to the board, then carried out
     if (sel[r.group] === r.value) return;
     sel[r.group] = r.value;
@@ -2031,10 +2087,10 @@ export function createStudyWorld(opts: StudyOptions) {
   }
   let fieldsShown = false;
   function placeLedgerFields() {
-    const show = !!bookRig && bookOpen && !turning && !bookBusy && spreadIdx === LEDGER && !ledger.busy;
+    const show = !!bookRig && bookOpen && !turning && !bookBusy && (spreadIdx === LEDGER || (spreadIdx === EDIT && ledger.sub !== 'confirmDelete')) && !ledger.busy;
     if (show !== fieldsShown) { fieldsShown = show; ledgerBox.classList.toggle('hidden', !show); if (!show) document.activeElement?.blur?.(); }
     if (!show) return;
-    const live = new Map(ledgerLayout().fields.map(([label, id, y]) => [id, { label, y }]));
+    const live = new Map((spreadIdx === EDIT ? editFields() : ledgerLayout().fields).map(([label, id, y]) => [id, { label, y }]));
     for (const id of LEDGER_FIELDS) {
       const el = document.getElementById(id), f = live.get(id);
       if (!f) { if (el.style.display !== 'none') el.style.display = 'none'; continue; }
@@ -2049,19 +2105,21 @@ export function createStudyWorld(opts: StudyOptions) {
     }
   }
   const fieldVal = (id) => (document.getElementById(id)?.value || '').trim();
-  function ledgerSay(text, ok = false) { ledger.status = text; ledger.statusOk = ok; pageTexture(LEDGER, 'right', true); bookHint.textContent = text; }
+  const formSpread = () => spreadIdx === EDIT ? EDIT : LEDGER;   // the page whose fields are being written
+  function ledgerSay(text, ok = false) { ledger.status = text; ledger.statusOk = ok; pageTexture(formSpread(), 'right', true); bookHint.textContent = text; }
   let nameCheck = 0;
   function checkUsername() {
-    const name = fieldVal('ledgerUsername'), ticket = ++nameCheck, before = JSON.stringify(ledger.nameNote);
-    ledger.nameNote = !name ? null : !USERNAME_RULE.test(name) ? { ok: false, text: '3–20 letters, numbers or _' } : null;
-    if (JSON.stringify(ledger.nameNote) !== before) pageTexture(LEDGER, 'right', true);
-    if (!USERNAME_RULE.test(name)) return;
+    const name = fieldVal('ledgerUsername'), ticket = ++nameCheck, before = JSON.stringify(ledger.nameNote), page = formSpread();
+    const mine = !!acct.profile && name.toLowerCase() === acct.profile.username.toLowerCase();
+    ledger.nameNote = !name || mine ? null : !USERNAME_RULE.test(name) ? { ok: false, text: '3–20 letters, numbers or _' } : null;
+    if (JSON.stringify(ledger.nameNote) !== before) pageTexture(page, 'right', true);
+    if (!USERNAME_RULE.test(name) || mine) return;
     setTimeout(() => {
       if (ticket !== nameCheck) return;
       usernameAvailable(name).then((free) => {
         if (ticket !== nameCheck) return;
         ledger.nameNote = free ? { ok: true, text: 'available' } : { ok: false, text: 'already taken' };
-        pageTexture(LEDGER, 'right', true); updateCta();
+        pageTexture(page, 'right', true); updateCta();
       }).catch(() => {});
     }, 400);
   }
@@ -2122,6 +2180,50 @@ export function createStudyWorld(opts: StudyOptions) {
       });
     }
   }
+  // ---- "Your details": edit the account from the profile chapter ----
+  function openEdit() {
+    if (!acct.profile || turning) return;
+    Object.assign(ledger, { sub: null, status: '', nameNote: null });
+    document.getElementById('ledgerUsername').value = acct.profile.username;
+    document.getElementById('ledgerDisplay').value = acct.profile.display_name;
+    if (spreadTex[EDIT].right) pageTexture(EDIT, 'right', true);
+    if (spreadTex[EDIT].left) pageTexture(EDIT, 'left', true);
+    order = [0, 1, 2, EDIT];
+    turnPage(1);
+  }
+  function leaveEdit() {
+    Object.assign(ledger, { sub: null, status: '' });
+    return turnPage(-1).then(() => { order = [0, 1, 2]; updateCta(); });
+  }
+  function editAction(a) {
+    if (ledger.busy) return;
+    if (a === 'signout') { profile.after = 'signout'; closeBook('game'); return; }
+    if (a === 'delete') { Object.assign(ledger, { sub: 'confirmDelete', status: '' }); pageTexture(EDIT, 'right', true); updateCta(); return; }
+    if (a === 'keep') { Object.assign(ledger, { sub: null, status: '' }); pageTexture(EDIT, 'right', true); updateCta(); }
+  }
+  function editSubmit() {
+    if (ledger.busy || turning || !acct.profile) return;
+    if (ledger.sub === 'confirmDelete') {
+      ledgerRun(async () => { await deleteAccount(); profile.after = 'signout'; closeBook('game'); });
+      return;
+    }
+    ledgerRun(async () => {
+      const p = acct.profile, username = fieldVal('ledgerUsername'), shown = fieldVal('ledgerDisplay'), fields = {};
+      if (username !== p.username) {
+        if (username.toLowerCase() !== p.username.toLowerCase() && !(await usernameAvailable(username))) throw new Error('duplicate key');
+        fields.username = username;
+      }
+      if (shown !== p.display_name) fields.display_name = shown;
+      if (!Object.keys(fields).length) { ledgerSay('Nothing has changed.', true); return; }
+      await updateProfile(p.id, fields);
+      await loadAccount();
+      profile.name = acct.profile.display_name;
+      window.dispatchEvent(new Event('shatranj-account-updated'));
+      pageTexture(2, 'left', true);
+      ledgerSay('Saved in the ledger.', true);
+      setTimeout(leaveEdit, 800);
+    });
+  }
   // ---- Who is signed in: the landing greets them, and the book skips the ledger ----
   async function loadAccount() {
     const { data } = await supabase.auth.getSession();
@@ -2141,6 +2243,7 @@ export function createStudyWorld(opts: StudyOptions) {
       ledger.standing = { top: top.data || [], rank: (above.count ?? 0) + 1, total: all.count ?? 1 };
     } catch { ledger.standing = { top: [], rank: 1, total: 1 }; }
     for (const side of ['left', 'right']) if (spreadTex[RANK][side]) pageTexture(RANK, side, true);
+    if (spreadTex[2].left) pageTexture(2, 'left', true);   // the profile page shows the account too
   }
   function syncLanding() {
     const name = acct.profile?.display_name;
@@ -2150,6 +2253,7 @@ export function createStudyWorld(opts: StudyOptions) {
     if (!bookOpen && !profile.on) { order = baseOrder(); if (!order.includes(spreadIdx)) spreadIdx = order[0]; }
     if (spreadTex[1].left) pageTexture(1, 'left', true);   // "Inscribe your army…, NAME"
     for (const side of ['left', 'right']) if (spreadTex[RANK][side]) pageTexture(RANK, side, true);
+    if (spreadTex[2].left) pageTexture(2, 'left', true);   // the profile page shows the account too
   }
   // Back from Google or Facebook (or a failed attempt): open the book on the right page instead of leaving the player on the landing
   async function resumeAfterProvider() {
@@ -2240,7 +2344,7 @@ export function createStudyWorld(opts: StudyOptions) {
     document.getElementById('notYou').onclick = () => signOut();
     for (const id of LEDGER_FIELDS) {
       const el = document.getElementById(id);
-      el.addEventListener('input', () => { if (ledger.status && !ledger.statusOk) { ledger.status = ''; pageTexture(LEDGER, 'right', true); } if (id === 'ledgerUsername') checkUsername(); updateCta(); });
+      el.addEventListener('input', () => { if (ledger.status && !ledger.statusOk) { ledger.status = ''; pageTexture(formSpread(), 'right', true); } if (id === 'ledgerUsername') checkUsername(); updateCta(); });
       el.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); confirmBtn.click(); } });
     }
     fetchEnabledProviders().then((p) => { ledger.providers = p; if (spreadTex[LEDGER].right) pageTexture(LEDGER, 'right', true); if (spreadIdx === LEDGER) updateCta(); });
@@ -2249,6 +2353,7 @@ export function createStudyWorld(opts: StudyOptions) {
     confirmBtn.onclick = () => {
       if (confirmBtn.disabled) return;
       if (spreadIdx === LEDGER) { ledgerSubmit(); return; }
+      if (spreadIdx === EDIT) { editSubmit(); return; }
       if (!isLast()) { turnPage(1); return; }
       (profile.on ? opts.onProfileApply : opts.onConfirm)?.({ ...sel, roomId: ROOM_ID, name: playerName() });   // inside the click, so the browser allows the mic or camera to start
       closeBook('game');

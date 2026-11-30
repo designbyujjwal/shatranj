@@ -180,7 +180,10 @@ export function useAccount(): AccountState {
         setTimeout(() => { if (alive) load(s); }, 0);
       }
     });
-    return () => { alive = false; sub.subscription.unsubscribe(); };
+    // the book's "Your details" page edits the profile directly; it announces the change here
+    const onEdited = () => { supabase.auth.getSession().then(({ data }) => { if (alive) load(data.session); }); };
+    window.addEventListener('shatranj-account-updated', onEdited);
+    return () => { alive = false; sub.subscription.unsubscribe(); window.removeEventListener('shatranj-account-updated', onEdited); };
   }, []);
 
   return {

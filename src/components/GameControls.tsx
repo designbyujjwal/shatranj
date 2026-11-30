@@ -43,6 +43,7 @@ interface GameControlsProps {
   /** the game clock's stopwatch button, shown before Undo */
   clockControl?: React.ReactNode;
   accountControl?: React.ReactNode;
+  profileLabel?: string;
   onResetGame: () => void;
   onOpenHowToPlay: () => void;
   onOpenSettings: () => void;
@@ -82,6 +83,7 @@ export const GameControls: React.FC<GameControlsProps> = ({
   onUndoMove,
   clockControl,
   accountControl,
+  profileLabel,
   onResetGame,
   onOpenHowToPlay,
   onOpenSettings,
@@ -224,8 +226,8 @@ export const GameControls: React.FC<GameControlsProps> = ({
             title="Open Profile & Settings"
           >
             <CommanderPortrait color={playerColor} className="w-8 h-8 rounded-full shrink-0 ring-1 ring-[#7d481b]/40" />
-            <span className="hud-paper-label">
-              Profile
+            <span className="hud-paper-label truncate max-w-[120px]">
+              {profileLabel || 'Profile'}
             </span>
           </button>
         </div>

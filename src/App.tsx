@@ -23,8 +23,7 @@ import { lostPieces } from './utils/captured';
 import { FullscreenButton } from './components/FullscreenButton';
 import { IntroSplash } from './components/IntroSplash';
 import { AccountModal } from './components/AccountModal';
-import { UserRound } from 'lucide-react';
-import { useAccount, isStandInUsername } from './services/account';
+import { useAccount, isStandInUsername, signOut as accountSignOut } from './services/account';
 import { SpatialPointer } from './components/SpatialPointer';
 import { PromotionModal } from './components/PromotionModal';
 import { GameOverModal } from './components/GameOverModal';
@@ -1474,6 +1473,7 @@ export default function App() {
     if (order === 'reset') handleResetGame();
     else if (order === 'howto') setShowHowToPlay(true);
     else if (order === 'signout') handleSignOut();
+    else if (order === 'enlist') openAccount('signup');
   };
 
   // Onboarding lives in the 3D study: show its landing page when asked, go to the board when it is skipped
@@ -1691,6 +1691,7 @@ export default function App() {
 
   // Sign Out Handler - clears session/profile and opens onboarding/sign-in view
   const handleSignOut = useCallback(() => {
+    if (account.session) accountSignOut();   // leaving the study also signs the account out
     sessionStorage.removeItem('spatial_chess_onboarded');
     localStorage.removeItem('spatial_chess_player_name');
     localStorage.removeItem('spatial_chess_player_side');
@@ -1706,7 +1707,7 @@ export default function App() {
     if (gameMode === 'online') handleSetGameMode('vs-bot');   // signing out leaves the duel too
     setShowOnboarding(true);
     handleResetGame();
-  }, [handleResetGame, gameMode]);   // eslint-disable-line react-hooks/exhaustive-deps
+  }, [handleResetGame, gameMode, account.session]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
     <div id="spatial-chess-app" className="relative w-screen h-screen bg-[#050403] overflow-hidden select-none">
@@ -1769,20 +1770,7 @@ export default function App() {
         }}
         onSignOut={handleSignOut}
         onOpenProfile={handleOpenProfileBook}
-        accountControl={
-          <button
-            type="button"
-            onClick={() => openAccount('signin')}
-            className="hud-paper h-10 w-10 xl:w-auto hidden sm:flex items-center justify-center gap-1.5 xl:px-3.5 rounded-full max-w-[180px]"
-            aria-label={account.profile ? `Account: ${account.profile.username}` : 'Sign in'}
-            title={account.profile ? `Signed in as @${account.profile.username}` : 'Sign in or create an account'}
-          >
-            <UserRound className="w-4 h-4 stroke-[1.8] shrink-0" />
-            <span className="hud-paper-label truncate hidden xl:inline">
-              {account.profile ? account.profile.username : account.session ? 'Account' : 'Sign in'}
-            </span>
-          </button>
-        }
+        profileLabel={account.profile?.username}
       />
       )}
 

@@ -22,6 +22,9 @@ import { GameControls, TurnChip } from './components/GameControls';
 import { lostPieces } from './utils/captured';
 import { FullscreenButton } from './components/FullscreenButton';
 import { IntroSplash } from './components/IntroSplash';
+import { AccountModal } from './components/AccountModal';
+import { UserRound } from 'lucide-react';
+import { useAccount, isStandInUsername } from './services/account';
 import { SpatialPointer } from './components/SpatialPointer';
 import { PromotionModal } from './components/PromotionModal';
 import { GameOverModal } from './components/GameOverModal';
@@ -197,6 +200,32 @@ export default function App() {
     return () => window.clearInterval(id);
   }, []);
   const [showHowToPlay, setShowHowToPlay] = useState(false);
+
+  // Player accounts (Supabase): a signed-in player keeps their name on every device
+  const account = useAccount();
+  const [accountOpen, setAccountOpen] = useState(false);
+  const [accountView, setAccountView] = useState<'signin' | 'signup'>('signin');
+  const openAccount = (v: 'signin' | 'signup') => { setAccountView(v); setAccountOpen(true); };
+  // A "choose a new password" email lands here: open the account page at that step
+  useEffect(() => { if (account.recovering) setAccountOpen(true); }, [account.recovering]);
+  // Back from Google/Facebook with an error, or signed up there without a username yet: show the account page
+  useEffect(() => { if (account.returnError) setAccountOpen(true); }, [account.returnError]);
+  useEffect(() => {
+    const p = account.profile;
+    if (!p || !isStandInUsername(p.username) || sessionStorage.getItem('shatranj_asked_username')) return;
+    sessionStorage.setItem('shatranj_asked_username', '1');
+    setAccountOpen(true);
+  }, [account.profile]);
+  // The account's name becomes the player's name (the study's ledger and landing follow the account themselves)
+  useEffect(() => {
+    const p = account.profile;
+    if (p) {
+      setPlayerProfile((prev) => ({ ...prev, name: p.display_name }));
+      localStorage.setItem('spatial_chess_player_name', p.display_name);
+      const input = document.getElementById('player-name') as HTMLInputElement | null;
+      if (input) input.value = p.display_name;
+    }
+  }, [account.profile]);
   const [showSettings, setShowSettings] = useState(false);
   const [showVideoTutorial, setShowVideoTutorial] = useState(false);
 
@@ -1740,6 +1769,20 @@ export default function App() {
         }}
         onSignOut={handleSignOut}
         onOpenProfile={handleOpenProfileBook}
+        accountControl={
+          <button
+            type="button"
+            onClick={() => openAccount('signin')}
+            className="hud-paper h-10 w-10 xl:w-auto hidden sm:flex items-center justify-center gap-1.5 xl:px-3.5 rounded-full max-w-[180px]"
+            aria-label={account.profile ? `Account: ${account.profile.username}` : 'Sign in'}
+            title={account.profile ? `Signed in as @${account.profile.username}` : 'Sign in or create an account'}
+          >
+            <UserRound className="w-4 h-4 stroke-[1.8] shrink-0" />
+            <span className="hud-paper-label truncate hidden xl:inline">
+              {account.profile ? account.profile.username : account.session ? 'Account' : 'Sign in'}
+            </span>
+          </button>
+        }
       />
       )}
 
@@ -1867,6 +1910,14 @@ export default function App() {
           onClose={() => setShowHowToPlay(false)}
         />
       )}
+
+      <AccountModal
+        isOpen={accountOpen}
+        onClose={() => setAccountOpen(false)}
+        account={account}
+        initialView={accountView}
+        suggestedName={playerProfile.name}
+      />
 
       {/* 1€ Filter Sensitivity & Tracking Settings Modal */}
       <SettingsModal

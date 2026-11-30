@@ -42,6 +42,7 @@ interface GameControlsProps {
   onUndoMove: () => void;
   /** the game clock's stopwatch button, shown before Undo */
   clockControl?: React.ReactNode;
+  accountControl?: React.ReactNode;
   onResetGame: () => void;
   onOpenHowToPlay: () => void;
   onOpenSettings: () => void;
@@ -80,6 +81,7 @@ export const GameControls: React.FC<GameControlsProps> = ({
   onToggleMute,
   onUndoMove,
   clockControl,
+  accountControl,
   onResetGame,
   onOpenHowToPlay,
   onOpenSettings,
@@ -141,9 +143,9 @@ export const GameControls: React.FC<GameControlsProps> = ({
           )}
         </div>
 
-        {/* Center: Live Move Readout (clean without any black box container) */}
+        {/* Center: Live Move Readout (clean without any black box container); below lg it drops under the bar so it never sits beneath the buttons */}
         {latestMove && (
-          <div className="absolute left-1/2 -translate-x-1/2 top-1/2 -translate-y-1/2 flex items-center justify-center pointer-events-none max-w-[55vw] sm:max-w-none">
+          <div className="absolute left-1/2 -translate-x-1/2 top-full lg:top-1/2 lg:-translate-y-1/2 flex items-center justify-center pointer-events-none max-w-[90vw] lg:max-w-none">
             <div
               id="live-moves-badge"
               className="hud-paper flex items-center gap-2 px-3.5 py-1 rounded-full"
@@ -211,6 +213,8 @@ export const GameControls: React.FC<GameControlsProps> = ({
 
           {/* Full Screen */}
           <FullscreenButton />
+
+          {accountControl}
 
           {/* Profile Button in paper style (no black box) */}
           <button

@@ -69,9 +69,11 @@ const keepSword = (logoImg: HTMLImageElement, logo: HTMLElement, frame: HTMLCanv
 };
 
 const isInvite = () => /[?&]room=/.test(window.location.search);
+// Back from Google or Facebook sign-in: go straight to the book, no second intro
+const isSignInReturn = () => { try { return !!sessionStorage.getItem('shatranj_oauth'); } catch { return false; } };
 
 export const IntroSplash: React.FC<{ hold?: boolean }> = ({ hold = false }) => {   // hold: the lab keeps the last frame
-  const [show] = useState(() => !isInvite())   // every load, except an invite link;
+  const [show] = useState(() => !isInvite() && !isSignInReturn())   // every load, except an invite link;
   const [ready, setReady] = useState(false);     // the logo image has decoded: start the clock
   const [entered, setEntered] = useState(false); // the visitor clicked in: browsers allow sound only after that
   const [leaving, setLeaving] = useState(false);

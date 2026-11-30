@@ -25,6 +25,8 @@ import { IntroSplash } from './components/IntroSplash';
 import { SpatialPointer } from './components/SpatialPointer';
 import { PromotionModal } from './components/PromotionModal';
 import { GameOverModal } from './components/GameOverModal';
+import { ChessClockPair, ClockSettingsButton } from './components/ChessClock';
+import { useChessClock, CLOCK_MINUTE_CHOICES } from './utils/useChessClock';
 import { HowToPlayModal } from './components/HowToPlayModal';
 import { SettingsModal } from './components/SettingsModal';
 import { VideoTutorialModal } from './components/VideoTutorialModal';
@@ -205,6 +207,41 @@ export default function App() {
   // AI Bot Lifecycle States
   const [isBotThinking, setIsBotThinking] = useState(false);
   const [isBotMoving, setIsBotMoving] = useState(false);
+
+  // Game clock (every mode): off by default; when on, each side has its own time and only the side to move counts down.
+  // The clocks start with the first move and stop when the game ends; online, the setting and times are shared.
+  const [clockEnabled, setClockEnabled] = useState<boolean>(() => localStorage.getItem('spatial_chess_clock_enabled') === 'true');
+  const [clockMinutes, setClockMinutes] = useState<number>(() => {
+    const saved = Number(localStorage.getItem('spatial_chess_clock_minutes'));
+    return (CLOCK_MINUTE_CHOICES as readonly number[]).includes(saved) ? saved : 10;
+  });
+  const clockActiveSide = clockEnabled && moves.length > 0 && !gameOver ? currentTurn : null;
+  const clock = useChessClock({
+    minutes: clockMinutes,
+    activeSide: clockActiveSide,
+    onTimeUp: (side) => {
+      soundEffects.playCheckSound();
+      const flagged = side === 'w' ? 'White' : 'Black';
+      const winner = side === 'w' ? 'b' : 'w';
+      setGameOver({ winner, reason: `${flagged} ran out of time. ${winner === 'w' ? 'White' : 'Black'} wins!` });
+      if (multiplayer.getCurrentRoomId()) multiplayer.flag(side);
+    },
+  });
+  const clockRef = useRef(clock);
+  clockRef.current = clock;
+  const clockSettingsRef = useRef({ enabled: clockEnabled, minutes: clockMinutes });
+  clockSettingsRef.current = { enabled: clockEnabled, minutes: clockMinutes };
+  // a new game (or undoing back to the start) puts full time back on both clocks
+  useEffect(() => { if (moves.length === 0) clock.reset(); }, [moves.length === 0]);   // eslint-disable-line react-hooks/exhaustive-deps
+
+  const applyClockSettings = useCallback((enabled: boolean, minutes: number, share = true) => {
+    setClockEnabled(enabled);
+    setClockMinutes(minutes);
+    localStorage.setItem('spatial_chess_clock_enabled', String(enabled));
+    localStorage.setItem('spatial_chess_clock_minutes', String(minutes));
+    clockRef.current.reset();
+    if (share && multiplayer.getCurrentRoomId()) multiplayer.sendClock({ enabled, minutes, restart: true });
+  }, []);
 
   // Keep handlePlayerMove & hover callback refs synchronized across renders
   const handlePlayerMoveRef = useRef<(from: Square, to: Square) => boolean>(() => false);
@@ -425,6 +462,8 @@ export default function App() {
           opponent,
           matchStatus: status,
         }));
+        // whoever was waiting in the room sets the clock for both
+        multiplayer.sendClock({ ...clockSettingsRef.current, restart: true });
         soundEffects.playMoveSound();
       },
       onPlayerLeft: () => {
@@ -599,6 +638,13 @@ export default function App() {
             ? { ...prev.opponent, micMuted: data.micMuted, videoOff: data.videoOff }
             : null,
         }));
+      },
+      onOpponentClock: (data) => {
+        const mine = clockSettingsRef.current;
+        if (data.restart || data.enabled !== mine.enabled || data.minutes !== mine.minutes) {
+          applyClockSettings(data.enabled, data.minutes, false);
+        }
+        if (data.times && !data.restart) clockRef.current.sync(data.times);
       },
       onError: (err, recoveryData) => {
         setMultiplayerState((prev) => ({ ...prev, error: err, isConnecting: false }));
@@ -817,6 +863,10 @@ export default function App() {
               isGameOver: chess.isGameOver(),
               moves: [...moves, newMoveRecord],
             });
+            // the mover's own clock is the true one: send both times so the rival's clocks match
+            if (clockSettingsRef.current.enabled) {
+              multiplayer.sendClock({ ...clockSettingsRef.current, times: clockRef.current.peek() });
+            }
           }
 
           // Sync Three.js 3D scene (skip full rebuild if smoothly animated, unless piece promoted)
@@ -846,6 +896,7 @@ export default function App() {
       const piece = chess.get(from);
 
       if (!piece) return false;
+      if (clockRef.current.timeUpRef.current) return false;   // a clock ran out: the game is over
 
       const isOnline = gameMode === 'online' || !!multiplayer.getCurrentRoomId();
 
@@ -1050,7 +1101,7 @@ export default function App() {
   const voiceMoveInFlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const getLegalMoves = useCallback(() => {
     if (voiceMoveInFlightRef.current) return null;
-    if (gameOver || (gameMode === 'vs-bot' && chessRef.current.turn() !== playerProfile.side)) {
+    if (gameOver || clockRef.current.timeUpRef.current || (gameMode === 'vs-bot' && chessRef.current.turn() !== playerProfile.side)) {
       return null;
     }
     // In a duel only our own turn has moves; a move said on the rival's turn waits in the voice queue
@@ -1671,6 +1722,14 @@ export default function App() {
         onSetCameraPreset={handleSetCameraPreset}
         onToggleMute={handleToggleMute}
         onUndoMove={handleUndoMove}
+        clockControl={
+          <ClockSettingsButton
+            enabled={clockEnabled}
+            minutes={clockMinutes}
+            onChange={applyClockSettings}
+            online={gameMode === 'online'}
+          />
+        }
         onResetGame={handleResetGame}
         onOpenHowToPlay={() => setShowHowToPlay(true)}
         onOpenSettings={() => setShowSettings(true)}
@@ -1746,6 +1805,17 @@ export default function App() {
           trackingState={trackingState}
           onJumpToMove={handleJumpToMove}
           placement={gameMode === 'online' ? 'left' : 'right'}
+        />
+      )}
+
+      {/* Game clocks against the board: the far player's above its far edge, ours below the near edge */}
+      {clockEnabled && !boardUiHidden && !showControlModeModal && !showMatchSetupModal && (
+        <ChessClockPair
+          times={clock.times}
+          activeSide={clockActiveSide}
+          bottomSide={cameraPreset === 'black' ? 'b' : 'w'}
+          timeUpSide={gameOver ? clock.timeUpRef.current : null}
+          getBoardCorners={() => sceneManagerRef.current?.getBoardScreenCorners() ?? null}
         />
       )}
 

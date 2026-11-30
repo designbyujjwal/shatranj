@@ -497,6 +497,38 @@ async function startServer() {
           return;
         }
 
+        // 4b. Game clock: pass the clock setting and both times on to the rival
+        if (type === 'clock_sync') {
+          if (clientSide === 'spectator') return;
+          const opponent = clientSide === 'w' ? room.black : room.white;
+          if (opponent && opponent.ws.readyState === WebSocket.OPEN) {
+            opponent.ws.send(
+              JSON.stringify({
+                type: 'opponent_clock',
+                enabled: !!msg.enabled,
+                minutes: Number(msg.minutes) || 10,
+                times: msg.times && typeof msg.times.w === 'number' && typeof msg.times.b === 'number' ? msg.times : null,
+                restart: !!msg.restart,
+              })
+            );
+          }
+          return;
+        }
+
+        // 4c. A clock ran out: that side loses (either player's game may report it; the first report ends it)
+        if (type === 'flag') {
+          if (clientSide === 'spectator' || room.status === 'ended') return;
+          const flagged = msg.side === 'b' ? 'Black' : 'White';
+          const winner = flagged === 'White' ? 'Black' : 'White';
+          room.status = 'ended';
+          room.result = `${flagged} ran out of time. ${winner} wins!`;
+          broadcastToRoom(room, {
+            type: 'game_ended',
+            result: room.result,
+          });
+          return;
+        }
+
         // 5. WebRTC Peer-to-Peer Signaling (Video & Audio exchange)
         if (type === 'signal_offer' || type === 'signal_answer' || type === 'signal_ice') {
           const targetOpponent = clientSide === 'w' ? room.black : clientSide === 'b' ? room.white : null;

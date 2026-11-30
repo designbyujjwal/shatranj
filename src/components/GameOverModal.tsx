@@ -153,7 +153,7 @@ const Embers: React.FC<{ strikeRef: React.RefObject<HTMLDivElement>; burst: bool
   return <canvas ref={canvasRef} className="victory-embers" aria-hidden="true" />;
 };
 
-export const GameOverModal: React.FC<GameOverModalProps> = ({ winner, onRestart, onClose }) => {
+export const GameOverModal: React.FC<GameOverModalProps> = ({ winner, reason, onRestart, onClose }) => {
   const [isMinimized, setIsMinimized] = useState(false);
   // Once the entrance has played, reopening from "Inspect board" shows the screen at rest
   const [introPlayed, setIntroPlayed] = useState(false);
@@ -168,11 +168,11 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({ winner, onRestart,
     return soundEffects.playVictorySequence({ strike: STRIKE_MS / 1000, music: 0 });
   }, [winner, introPlayed]);
 
+  // how it was won: a clock running out or a resignation is not a checkmate
+  const how = /ran out of time/i.test(reason) ? 'time' : /resign/i.test(reason) ? 'resign' : 'mate';
   const title =
-    winner === 'w'
-      ? 'White Delivers Checkmate'
-      : winner === 'b'
-      ? 'Black Delivers Checkmate'
+    winner === 'w' || winner === 'b'
+      ? `${winner === 'w' ? 'White' : 'Black'} ${how === 'time' ? 'Wins on Time' : how === 'resign' ? 'Wins by Resignation' : 'Delivers Checkmate'}`
       : 'Equilibrium & Truce';
 
   const subtitle =

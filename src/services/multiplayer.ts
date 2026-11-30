@@ -36,6 +36,7 @@ export interface MultiplayerCallbacks {
   onRemoteStream?: (stream: MediaStream | null) => void;
   onLocalStream?: (stream: MediaStream | null) => void;
   onOpponentMediaState?: (data: { side: 'w' | 'b'; micMuted?: boolean; videoOff?: boolean }) => void;
+  onOpponentClock?: (data: { enabled: boolean; minutes: number; times: { w: number; b: number } | null; restart: boolean }) => void;
   onError?: (message: string, recoveryData?: { fen?: string; turn?: 'w' | 'b'; moves?: MoveRecord[] }) => void;
   onConnectionChange?: (connected: boolean) => void;
 }
@@ -667,6 +668,11 @@ class MultiplayerService {
         break;
       }
 
+      case 'opponent_clock': {
+        this.callbacks.onOpponentClock?.(msg);
+        break;
+      }
+
       case 'error': {
         this.callbacks.onError?.(msg.message || 'Error from server', {
           fen: msg.fen,
@@ -787,6 +793,27 @@ class MultiplayerService {
       JSON.stringify({
         type: 'resign',
         roomId: this.currentRoomId,
+      })
+    );
+  }
+
+  /**
+   * Game clock: share the setting (and, after a move, both times) with the rival
+   */
+  public sendClock(data: { enabled: boolean; minutes: number; times?: { w: number; b: number }; restart?: boolean }) {
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN || !this.currentRoomId) return;
+    this.ws.send(JSON.stringify({ type: 'clock_sync', roomId: this.currentRoomId, ...data }));
+  }
+
+  /**
+   * A clock ran out: that side loses
+   */
+  public flag(side: 'w' | 'b') {
+    this.ws?.send(
+      JSON.stringify({
+        type: 'flag',
+        roomId: this.currentRoomId,
+        side,
       })
     );
   }

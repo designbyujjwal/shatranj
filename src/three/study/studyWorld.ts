@@ -50,6 +50,7 @@ export function createStudyWorld(opts: StudyOptions) {
   scene.add(world);
   const toGame = (v) => v.clone().multiplyScalar(S).add(world.position);
   const fromGame = (v) => v.clone().sub(world.position).divideScalar(S);
+  let deskClockTick = null;   // keeps the carriage clock on the desk at the real time (set when the desk is built)
 
   // Overlay UI (landing card and book controls) and fonts
   if (!document.getElementById('study-fonts')) { const l = document.createElement('link'); l.id = 'study-fonts'; l.rel = 'stylesheet'; l.href = FONTS_HREF; document.head.appendChild(l); }
@@ -1097,18 +1098,31 @@ export function createStudyWorld(opts: StudyOptions) {
     const cbase = sh(new THREE.Mesh(new RoundedBoxGeometry(.09, .012, .055, 2, .003), M.brass)); cbase.position.y = .006; clock.add(cbase);
     const ctop = sh(new THREE.Mesh(new RoundedBoxGeometry(.085, .01, .05, 2, .003), M.brass)); ctop.position.y = .097; clock.add(ctop);
     const handle = sh(new THREE.Mesh(new THREE.TorusGeometry(.025, .0025, 8, 24, Math.PI), M.brass)); handle.position.y = .102; clock.add(handle);
-    const now = new Date();
-    const faceC = drawCanvas(256, 256, (c, w) => {
+    // the face shows the real time: redrawn each second, with a slim second hand that ticks round
+    const drawFace = (c, now) => {
+      c.clearRect(0, 0, 256, 256);
       c.fillStyle = '#efe4c8'; c.beginPath(); c.arc(128, 128, 124, 0, 7); c.fill();
       c.strokeStyle = '#3a2a1a'; c.lineWidth = 3; c.stroke();
       c.fillStyle = '#2a1a10'; c.font = '600 26px Cinzel, serif'; c.textAlign = 'center'; c.textBaseline = 'middle';
       ['XII', 'I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI'].forEach((n, i) => { const a = i / 12 * Math.PI * 2; c.fillText(n, 128 + Math.sin(a) * 96, 128 - Math.cos(a) * 96); });
-      const hand = (a, len, wid) => { c.lineWidth = wid; c.lineCap = 'round'; c.beginPath(); c.moveTo(128, 128); c.lineTo(128 + Math.sin(a) * len, 128 - Math.cos(a) * len); c.stroke(); };
+      const hand = (a, len, wid, back = 0) => { c.lineWidth = wid; c.lineCap = 'round'; c.beginPath(); c.moveTo(128 - Math.sin(a) * back, 128 + Math.cos(a) * back); c.lineTo(128 + Math.sin(a) * len, 128 - Math.cos(a) * len); c.stroke(); };
+      const h = now.getHours() % 12, m = now.getMinutes(), sec = now.getSeconds();
       c.strokeStyle = '#1a1008';
-      hand((now.getHours() % 12 + now.getMinutes() / 60) / 12 * Math.PI * 2, 58, 6); hand(now.getMinutes() / 60 * Math.PI * 2, 84, 4);
-    });
-    const face = new THREE.Mesh(new THREE.CircleGeometry(.026, 40), new THREE.MeshPhysicalMaterial({ map: tex(faceC), roughness: .3, clearcoat: 1, clearcoatRoughness: .02 }));
+      hand((h + m / 60) / 12 * Math.PI * 2, 58, 6); hand((m + sec / 60) / 60 * Math.PI * 2, 84, 4);
+      c.strokeStyle = '#8a2a1e'; hand(sec / 60 * Math.PI * 2, 92, 2, 18);
+      c.fillStyle = '#8a2a1e'; c.beginPath(); c.arc(128, 128, 5, 0, 7); c.fill();
+    };
+    const faceC = drawCanvas(256, 256, (c) => drawFace(c, new Date()));
+    const faceTex = tex(faceC);
+    const face = new THREE.Mesh(new THREE.CircleGeometry(.026, 40), new THREE.MeshPhysicalMaterial({ map: faceTex, roughness: .3, clearcoat: 1, clearcoatRoughness: .02 }));
     face.position.set(0, .052, .0231); clock.add(face);
+    let shownSecond = -1;
+    deskClockTick = () => {
+      const now = new Date();
+      if (now.getSeconds() === shownSecond) return;
+      shownSecond = now.getSeconds();
+      drawFace(faceC.getContext('2d'), now); faceTex.needsUpdate = true;
+    };
     const bezel = sh(new THREE.Mesh(new THREE.TorusGeometry(.027, .0025, 8, 40), M.brass)); bezel.position.set(0, .052, .023); clock.add(bezel);
     // Notebook + fountain pen
     const nb = sh(new THREE.Mesh(new RoundedBoxGeometry(.15, .018, .21, 3, .005), M.leatherNote)); nb.position.set(-.5, .009, .22); nb.rotation.y = .22; g.add(nb);
@@ -1505,7 +1519,7 @@ export function createStudyWorld(opts: StudyOptions) {
 
   // ---------- The book flow: Join Battle → book slides over and opens → pick a control style → into the game ----------
   const BOOK_HOME = { pos: new THREE.Vector3(.58, 0, .1), rot: -.38 };                  // where it rests by the lamp
-  const BOOK_READ = { pos: new THREE.Vector3(.52, 0, .12), rot: 0 };                     // squared up beside the board to be read
+  const BOOK_READ = { pos: new THREE.Vector3(.62, 0, .12), rot: 0 };                     // squared up beside the board to be read, out past the captured pieces
   BOOK_READ.target = new THREE.Vector3(BOOK_READ.pos.x - BOOK.W / 2, .02, BOOK_READ.pos.z);   // centre of the open spread
   const CONTROL_LABEL = { voice: 'Voice command', gesture: 'Hand gestures' };
   let keySpot = null;
@@ -1836,6 +1850,7 @@ export function createStudyWorld(opts: StudyOptions) {
   const look = new THREE.Vector3();
   function tick() {
     if (!ready || disposed) return false;
+    deskClockTick?.();
     const rawDt = clock.getDelta(), dt = Math.min(rawDt, .05), t = clock.elapsedTime;
     adaptQuality(rawDt);
     if (ownsCamera) {

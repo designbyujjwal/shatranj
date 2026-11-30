@@ -555,3 +555,9 @@ button.hud-paper:active { transform: scale(.96); }
   .intro-gate, .intro-gate-label { animation: none; }
 }
 
+
+/* Game clock: the time glows on the side to move, and pulses red when time is short */
+.clock-time-live { text-shadow: 0 0 10px rgba(241, 212, 141, .55), 0 1px 3px rgba(0, 0, 0, .9); }
+.clock-time-low { text-shadow: 0 0 12px rgba(255, 120, 96, .7), 0 1px 3px rgba(0, 0, 0, .9); animation: clock-low 1s ease-in-out infinite; }
+@keyframes clock-low { 0%, 100% { opacity: 1; } 50% { opacity: .6; } }
+@media (prefers-reduced-motion: reduce) { .clock-time-low { animation: none; } }

@@ -88,7 +88,6 @@ export class ChessSceneManager {
     w: PieceMeshObject[]; // White pieces killed (on the right)
     b: PieceMeshObject[]; // Black pieces killed (on the left)
   } = { w: [], b: [] };
-  private capturesTucked = false;
 
   // Interaction State
   private dragPlane: THREE.Plane;
@@ -617,6 +616,16 @@ export class ChessSceneManager {
     this.checkHighlightMesh.position.y = 0.0815;
     this.checkHighlightMesh.visible = false;
     this.scene.add(this.checkHighlightMesh);
+  }
+
+  /** The board frame's four outer corners on screen (page pixels), for HUD pieces that sit against the board's edges. */
+  public getBoardScreenCorners(): { x: number; y: number }[] {
+    const half = 9.4 / 2;   // the outer wooden frame
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    return [[-half, -half], [half, -half], [half, half], [-half, half]].map(([x, z]) => {
+      const p = new THREE.Vector3(x, 0, z).project(this.camera);
+      return { x: rect.left + ((p.x + 1) / 2) * rect.width, y: rect.top + ((1 - p.y) / 2) * rect.height };
+    });
   }
 
   public squareToWorldPos(square: Square, yOffset = 0.08): THREE.Vector3 {
@@ -2878,15 +2887,6 @@ export class ChessSceneManager {
     // The study renders through its own pipeline (AO, grade); nothing is drawn until it has loaded,
     // or while a full-screen overlay has asked for the frames (renderHold)
     if (!isSceneRenderHeld()) this.study.tick();
-    // The book is read lying where White's captured pieces stand (right of the board): tuck them away while it is out
-    const bookOut = this.study.mode === 'book';
-    if (bookOut || this.capturesTucked) {   // every frame while out, so a piece captured meanwhile is tucked too
-      this.capturesTucked = bookOut;
-      for (const p of this.capturedMeshes.w) {
-        p.visible = !bookOut;
-        if (p.userData.shadowPlane) p.userData.shadowPlane.visible = !bookOut;
-      }
-    }
     // The player's own camera tile matches the opponent's frame on screen (read by CSS as --opp-frame-w/h)
     // Only in the playing view: the book (Profile) and the landing page move the camera elsewhere
     this.opponentFrame.group.visible = this.opponentFrame.hasStream && !this.study.ownsCamera;

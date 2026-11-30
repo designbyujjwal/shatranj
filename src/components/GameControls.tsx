@@ -40,6 +40,8 @@ interface GameControlsProps {
   onSetCameraPreset: (preset: CameraPreset) => void;
   onToggleMute: () => void;
   onUndoMove: () => void;
+  /** the game clock's stopwatch button, shown before Undo */
+  clockControl?: React.ReactNode;
   onResetGame: () => void;
   onOpenHowToPlay: () => void;
   onOpenSettings: () => void;
@@ -77,6 +79,7 @@ export const GameControls: React.FC<GameControlsProps> = ({
   onSetCameraPreset,
   onToggleMute,
   onUndoMove,
+  clockControl,
   onResetGame,
   onOpenHowToPlay,
   onOpenSettings,
@@ -155,7 +158,7 @@ export const GameControls: React.FC<GameControlsProps> = ({
               <span className="font-cinzel font-bold text-xs sm:text-sm text-[#1f0d04] tracking-wider">
                 {formattedNotation}
               </span>
-              <span className="text-[10px] font-cinzel text-[#821e25] bg-[#821e25]/10 px-2 py-0.5 rounded border border-[#821e25]/20 hidden sm:inline-block font-semibold">
+              <span className="text-[10px] font-cinzel text-[#821e25] bg-[#821e25]/10 px-2 py-0.5 rounded border border-[#821e25]/20 hidden lg:inline-block font-semibold">
                 {latestMove.from.toUpperCase()} &rarr; {latestMove.to.toUpperCase()}
                 {latestMove.captured ? ` (×${latestMove.captured.toUpperCase()})` : ''}
               </span>
@@ -192,6 +195,8 @@ export const GameControls: React.FC<GameControlsProps> = ({
               </span>
             </button>
           )}
+
+          {clockControl}
 
           {/* Undo Action */}
           <button

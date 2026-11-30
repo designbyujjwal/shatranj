@@ -737,6 +737,85 @@ export function createStudyWorld(opts: StudyOptions) {
       for (const s of [-1, 1]) { c.beginPath(); c.ellipse(0, s * 42, 60, 12, 0, 0, 7); c.fill(); c.stroke(); }
       c.lineWidth = 2.4; for (const yy of [-16, -2, 12]) { c.beginPath(); c.moveTo(-34, yy); c.lineTo(34, yy); c.stroke(); }
       c.fillStyle = '#741010'; c.beginPath(); c.arc(24, 30, 11, 0, 7); c.fill();
+    } else if (kind === 'quill' || kind === 'key' || kind === 'goblet') {   // the ledger's marks: quill and inkwell, key with tassel, goblet of wine
+      const ink = '#2a1608', crimson = '#741010';
+      const shape = (fn, fill = paper) => { c.beginPath(); fn(); c.fillStyle = fill; c.fill(); c.stroke(); };
+      const hatch = (clipFn, fn) => { c.save(); c.beginPath(); clipFn(); c.clip(); c.lineWidth = 1.8; c.strokeStyle = 'rgba(42,22,8,.6)'; fn(); c.restore(); };
+      const line = (x0, y0, x1, y1) => { c.beginPath(); c.moveTo(x0, y0); c.lineTo(x1, y1); c.stroke(); };
+      if (kind === 'quill') {
+        // feather first, so the well's mouth sits over the bare quill dipped into it
+        c.save(); c.translate(-2, 8); c.rotate(.46); c.scale(.82, .82);
+        const spine = (t) => [Math.sin(t * 1.4) * 10 * t, -t * 128];   // gently curved shaft, t 0..1 from nib to tip
+        const vane = () => {
+          const [ax, ay] = spine(.2); c.moveTo(ax, ay);
+          c.bezierCurveTo(-30, -50, -34, -100, -4, -132);                 // broad side
+          c.bezierCurveTo(14, -112, 18, -60, spine(.26)[0], spine(.26)[1]); // narrow side
+          c.closePath();
+        };
+        shape(vane);
+        hatch(vane, () => { for (let i = 0; i < 15; i++) { const [sx, sy] = spine(.24 + i * .05); line(sx, sy, sx - 34, sy - 18); } for (let i = 0; i < 12; i++) { const [sx, sy] = spine(.28 + i * .055); line(sx, sy, sx + 22, sy - 12); } });
+        c.fillStyle = paper;   // splits in the barbs, as a worn quill has
+        c.beginPath(); c.moveTo(-26, -78); c.lineTo(-10, -70); c.lineTo(-27, -66); c.closePath(); c.fill();
+        c.beginPath(); c.moveTo(-22, -104); c.lineTo(-7, -98); c.lineTo(-20, -94); c.closePath(); c.fill();
+        c.beginPath(); vane(); c.stroke();
+        c.lineWidth = 3; c.beginPath(); c.moveTo(0, 10); for (let t = 0; t <= 1.0001; t += .05) { const [x, y] = spine(t); c.lineTo(x, y); } c.stroke(); c.lineWidth = 4;
+        c.restore();
+        // the inkwell: squat bell body, collar and lip
+        const pot = () => { c.moveTo(-46, 70); c.bezierCurveTo(-46, 40, -32, 22, -17, 20); c.lineTo(17, 20); c.bezierCurveTo(32, 22, 46, 40, 46, 70); c.closePath(); };
+        shape(pot);
+        hatch(pot, () => { for (let i = 0; i < 7; i++) line(12 + i * 5, 24, 18 + i * 5, 70); });
+        c.lineWidth = 2.4; c.beginPath(); c.moveTo(-43, 56); c.quadraticCurveTo(0, 62, 43, 56); c.stroke(); c.lineWidth = 4;
+        shape(() => c.roundRect(-17, 8, 34, 14, 3));
+        shape(() => c.ellipse(0, 8, 19, 5.5, 0, 0, 7));
+        shape(() => c.ellipse(0, 8, 12, 3, 0, 0, 7), '#1a0d05');
+        c.lineWidth = 3; line(-1, 8, 3, -2); c.lineWidth = 4;   // the quill entering the ink
+        line(-56, 72, 56, 72);
+        c.fillStyle = crimson; c.beginPath(); c.ellipse(-4, 8, 6, 1.6, 0, 0, 7); c.fill();   // red ink at the quill
+      } else if (kind === 'key') {
+        c.save(); c.rotate(Math.PI / 4);
+        // bow: a ring with three lobes
+        for (const a of [Math.PI, Math.PI * 2 / 3, -Math.PI * 2 / 3]) shape(() => c.arc(-54 + Math.cos(a) * 26, Math.sin(a) * 26, 11, 0, 7));
+        const ring = () => { c.arc(-54, 0, 24, 0, 7); c.moveTo(-43, 0); c.arc(-54, 0, 11, 0, 7, true); };
+        c.beginPath(); ring(); c.fillStyle = paper; c.fill('evenodd'); c.stroke();
+        hatch(() => { c.arc(-54, 0, 24, 0, 7); c.moveTo(-43, 0); c.arc(-54, 0, 11, 0, 7, true); }, () => { for (let i = 0; i < 4; i++) { c.beginPath(); c.arc(-54, 0, 21 - i * 3, .2, 1.5); c.stroke(); } });
+        // shaft, collars, bit
+        const shaft = () => { c.moveTo(-31, -5); c.lineTo(58, -5); c.quadraticCurveTo(64, 0, 58, 5); c.lineTo(-31, 5); c.closePath(); };
+        shape(shaft);
+        hatch(shaft, () => { for (let x = -26; x < 56; x += 6) line(x, 1, x + 4, 6); });
+        shape(() => c.roundRect(-32, -9, 9, 18, 2));
+        shape(() => c.roundRect(-19, -7.5, 6, 15, 2));
+        const bit = () => { c.moveTo(34, 5); c.lineTo(34, 33); c.lineTo(42, 33); c.lineTo(42, 24); c.lineTo(48, 24); c.lineTo(48, 33); c.lineTo(57, 33); c.lineTo(57, 5); c.closePath(); };
+        shape(bit);
+        hatch(bit, () => { for (let x = 30; x < 60; x += 5) line(x, 8, x + 8, 34); });
+        c.restore();
+        // a crimson cord through the bow, ending in a tassel
+        const bx = -54 * Math.SQRT1_2, by = -54 * Math.SQRT1_2;
+        c.strokeStyle = crimson; c.lineWidth = 3;
+        c.beginPath(); c.moveTo(bx - 4, by + 4); c.bezierCurveTo(bx - 14, by + 20, bx - 2, by + 30, bx - 8, by + 44); c.stroke();
+        c.beginPath(); c.moveTo(bx + 4, by + 6); c.bezierCurveTo(bx + 2, by + 22, bx - 2, by + 32, bx - 8, by + 44); c.stroke();
+        c.strokeStyle = ink; c.lineWidth = 2.4; c.fillStyle = crimson;
+        c.beginPath(); c.arc(bx - 8, by + 49, 6, 0, 7); c.fill(); c.stroke();
+        c.beginPath(); c.moveTo(bx - 14, by + 54); c.lineTo(bx - 19, by + 80); c.lineTo(bx + 3, by + 80); c.lineTo(bx - 2, by + 54); c.closePath(); c.fill(); c.stroke();
+        c.strokeStyle = 'rgba(20,4,4,.7)'; c.lineWidth = 1.4; for (let i = 0; i < 5; i++) line(bx - 13 + i * 2.4, by + 57, bx - 17 + i * 4.6, by + 79);
+      } else if (kind === 'goblet') {
+        const bowl = () => { c.moveTo(-40, -60); c.lineTo(40, -60); c.bezierCurveTo(40, -22, 24, -2, 7, 2); c.lineTo(-7, 2); c.bezierCurveTo(-24, -2, -40, -22, -40, -60); c.closePath(); };
+        const foot = () => { c.moveTo(-6, 44); c.quadraticCurveTo(-10, 58, -40, 63); c.lineTo(40, 63); c.quadraticCurveTo(10, 58, 6, 44); c.closePath(); };
+        shape(() => c.rect(-5, 0, 10, 46));
+        hatch(() => c.rect(-5, 0, 10, 46), () => { line(2, 0, 2, 46); });
+        shape(foot);
+        hatch(foot, () => { for (let i = 0; i < 6; i++) line(8 + i * 6, 46, 16 + i * 6, 64); });
+        shape(() => c.ellipse(0, 64, 40, 7, 0, 0, 7));
+        shape(() => c.ellipse(0, 16, 10, 7, 0, 0, 7));
+        shape(() => c.ellipse(0, 30, 7.5, 5, 0, 0, 7));
+        shape(bowl);
+        hatch(bowl, () => { for (let i = 0; i < 6; i++) { const x = 14 + i * 5; line(x, -56, x - 6, 4); } });
+        c.lineWidth = 2.4; c.beginPath(); c.moveTo(-39, -44); c.quadraticCurveTo(0, -35, 39, -44); c.stroke();
+        c.beginPath(); c.moveTo(-36, -31); c.quadraticCurveTo(0, -22, 36, -31); c.stroke(); c.lineWidth = 4;
+        c.fillStyle = ink; for (const gx of [-20, 0, 20]) { c.beginPath(); c.arc(gx, -37 + Math.abs(gx) * -.06 + 3, 2.6, 0, 7); c.fill(); }
+        shape(() => c.ellipse(0, -60, 40, 8, 0, 0, 7));
+        shape(() => c.ellipse(0, -59, 33, 5, 0, 0, 7), crimson);   // the wine
+        c.strokeStyle = 'rgba(255,220,200,.5)'; c.lineWidth = 2; c.beginPath(); c.ellipse(-8, -60, 14, 2, 0, Math.PI * 1.1, Math.PI * 1.7); c.stroke();
+      }
     }
     c.restore();
   }
@@ -831,9 +910,9 @@ export function createStudyWorld(opts: StudyOptions) {
   // ---------- Ledger spread (first spread for a player who is not signed in): sign in, enlist, or play as a guest ----------
   // The fields are real inputs laid over the drawn lines (see placeLedgerFields), so typing looks written on the page.
   const ENTRY_OPTS = [
-    { value: 'signin', cy: 975, icon: 'scroll', title: 'RETURN TO THE LEDGER', desc: 'Sign in to the account you already hold.', tag: 'SIGN IN', label: 'Sign in' },
-    { value: 'signup', cy: 1275, icon: 'pawn-w', title: 'ENLIST', desc: 'Create an account to keep your rank and record.', tag: 'CREATE ACCOUNT  •  FREE', label: 'Create an account' },
-    { value: 'guest', cy: 1575, icon: 'pawn-b', title: 'A GUEST AT THE TABLE', desc: 'Play at once. Nothing is kept when you leave.', tag: 'NO ACCOUNT NEEDED', label: 'Play as a guest' },
+    { value: 'signup', cy: 975, icon: 'quill', title: 'ENLIST', desc: 'Create an account to keep your rank and record.', tag: 'CREATE ACCOUNT  •  FREE', label: 'Create an account' },
+    { value: 'signin', cy: 1275, icon: 'key', title: 'RETURN TO THE LEDGER', desc: 'Sign in to the account you already hold.', tag: 'SIGN IN', label: 'Sign in' },
+    { value: 'guest', cy: 1575, icon: 'goblet', title: 'A GUEST AT THE TABLE', desc: 'Play at once. Nothing is kept when you leave.', tag: 'NO ACCOUNT NEEDED', label: 'Play as a guest' },
   ];
   const PRIVACY_RECT = [330, 1745, 940, 1815];
   function drawLedgerLeft() {

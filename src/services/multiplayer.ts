@@ -1,6 +1,7 @@
 import type { Square } from 'chess.js';
 import type { PieceColor, MoveRecord, OnlineOpponent } from '../types';
 import { duelSocketUrl, duelApiUrl } from './duelServer';
+import { supabase } from './account';
 
 export interface MultiplayerCallbacks {
   onRoomJoined?: (data: {
@@ -37,6 +38,8 @@ export interface MultiplayerCallbacks {
   onLocalStream?: (stream: MediaStream | null) => void;
   onOpponentMediaState?: (data: { side: 'w' | 'b'; micMuted?: boolean; videoOff?: boolean }) => void;
   onOpponentClock?: (data: { enabled: boolean; minutes: number; times: { w: number; b: number } | null; restart: boolean }) => void;
+  onRatedStatus?: (data: { wanted: boolean; live: boolean; reason: string }) => void;
+  onRatingUpdate?: (data: { counted: boolean; w: { before: number; after: number; delta: number }; b: { before: number; after: number; delta: number } }) => void;
   onError?: (message: string, recoveryData?: { fen?: string; turn?: 'w' | 'b'; moves?: MoveRecord[] }) => void;
   onConnectionChange?: (connected: boolean) => void;
 }
@@ -71,6 +74,8 @@ class MultiplayerService {
   private mySide: PieceColor | 'spectator' | null = null;
   private isConnected = false;
   private callbacks: MultiplayerCallbacks = {};
+  private wantRated = false;   // the host's choice in the book: a rated duel (only counts if both are signed in)
+  public setRated(on: boolean) { this.wantRated = on; }
 
   // Heartbeat & Auto-reconnect
   private pingInterval: any = null;
@@ -282,15 +287,22 @@ class MultiplayerService {
           }
         }, 12000);
 
-        this.ws?.send(
-          JSON.stringify({
-            type: 'join_room',
-            roomId: params.roomId,
-            playerName: params.playerName,
-            preferredSide: this.mySide || params.preferredSide,
-            controlMode: params.controlMode,
-          })
-        );
+        // The login token lets the server know which account sits in this seat (for rated games)
+        const socket = this.ws;
+        supabase.auth.getSession().catch(() => ({ data: { session: null } })).then(({ data }) => {
+          if (!socket || socket.readyState !== WebSocket.OPEN) return;
+          socket.send(
+            JSON.stringify({
+              type: 'join_room',
+              roomId: params.roomId,
+              playerName: params.playerName,
+              preferredSide: this.mySide || params.preferredSide,
+              controlMode: params.controlMode,
+              rated: this.wantRated,
+              accessToken: data.session?.access_token,
+            })
+          );
+        });
       };
 
       this.ws.onmessage = async (event) => {
@@ -588,6 +600,16 @@ class MultiplayerService {
 
       case 'game_ended': {
         this.callbacks.onGameEnded?.(msg.result);
+        break;
+      }
+
+      case 'rated_status': {
+        this.callbacks.onRatedStatus?.(msg);
+        break;
+      }
+
+      case 'rating_update': {
+        this.callbacks.onRatingUpdate?.(msg);
         break;
       }
 

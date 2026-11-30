@@ -44,6 +44,7 @@ interface GameControlsProps {
   clockControl?: React.ReactNode;
   accountControl?: React.ReactNode;
   profileLabel?: string;
+  ratedLive?: boolean;
   onResetGame: () => void;
   onOpenHowToPlay: () => void;
   onOpenSettings: () => void;
@@ -84,6 +85,7 @@ export const GameControls: React.FC<GameControlsProps> = ({
   clockControl,
   accountControl,
   profileLabel,
+  ratedLive,
   onResetGame,
   onOpenHowToPlay,
   onOpenSettings,
@@ -172,6 +174,11 @@ export const GameControls: React.FC<GameControlsProps> = ({
                 </span>
               )}
               {onlineSide && <TurnChip currentTurn={currentTurn} mySide={onlineSide} />}
+              {ratedLive && (
+                <span className="ml-1 text-[10px] font-cinzel font-bold px-1.5 py-0.5 rounded border border-[#b4893a]/60 bg-[#b4893a]/15 text-[#7d481b] uppercase tracking-wider" title="This duel counts for both ratings">
+                  Rated
+                </span>
+              )}
               {isBotThinking && (
                 <span className="ml-1 flex items-center gap-1 text-[10px] font-cinzel text-[#821e25] font-semibold">
                   <span className="w-1.5 h-1.5 rounded-full bg-[#821e25] animate-ping" />

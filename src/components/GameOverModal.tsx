@@ -6,6 +6,7 @@ import { assetUrl } from '../utils/assetUrl';
 interface GameOverModalProps {
   winner: 'w' | 'b' | 'draw' | null;
   reason: string;
+  ratingLine?: string;   // a rated duel: "Rating 1500 → 1516 (+16)"
   onRestart: () => void;
   onClose?: () => void;
 }
@@ -153,7 +154,7 @@ const Embers: React.FC<{ strikeRef: React.RefObject<HTMLDivElement>; burst: bool
   return <canvas ref={canvasRef} className="victory-embers" aria-hidden="true" />;
 };
 
-export const GameOverModal: React.FC<GameOverModalProps> = ({ winner, reason, onRestart, onClose }) => {
+export const GameOverModal: React.FC<GameOverModalProps> = ({ winner, reason, ratingLine, onRestart, onClose }) => {
   const [isMinimized, setIsMinimized] = useState(false);
   // Once the entrance has played, reopening from "Inspect board" shows the screen at rest
   const [introPlayed, setIntroPlayed] = useState(false);
@@ -244,6 +245,9 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({ winner, reason, on
           {title}
         </h2>
         <p className="victory-rise mt-1 font-cormorant italic text-base sm:text-lg text-[#e9dcc0]/80" style={rise(2400)}>{subtitle}</p>
+        {ratingLine && (
+          <p className="mt-2 font-cinzel text-xs sm:text-sm tracking-[0.18em] uppercase text-[#ecd29a] animate-in fade-in duration-500">{ratingLine}</p>
+        )}
 
         {/* Sovereign decree */}
         <div className="victory-rise mt-5 px-5 py-3 border-y border-[#c99a4b]/35" style={rise(2600)}>

@@ -29,7 +29,7 @@ const FONTS_HREF = 'https://fonts.googleapis.com/css2?family=Cinzel:wght@500;600
 export type StudyOrder = 'reset' | 'howto' | 'signout' | 'enlist';
 /** The match as it stands, written into the profile chapter when it is opened from the game. */
 export interface StudyProfileState { name: string; side: 'w' | 'b'; control: 'voice' | 'gesture' | 'mouse'; format: 'vs-bot' | 'two-player' | 'online'; difficulty: string | null; moves: number; }
-export interface StudySelection { control: 'voice' | 'gesture' | 'mouse'; side: 'w' | 'b'; format: 'vs-bot' | 'two-player' | 'online'; difficulty: 'easy' | 'medium' | 'hard' | null; roomId: string; name: string; }
+export interface StudySelection { control: 'voice' | 'gesture' | 'mouse'; side: 'w' | 'b'; format: 'vs-bot' | 'two-player' | 'online'; difficulty: 'easy' | 'medium' | 'hard' | null; roomId: string; name: string; stake?: 'rated' | 'friendly' | null; }
 export interface StudyOptions {
   renderer: THREE.WebGLRenderer; scene: THREE.Scene; camera: THREE.PerspectiveCamera;
   onComplete?: (s: StudySelection) => void;          // the book was confirmed: start the match
@@ -843,6 +843,10 @@ export function createStudyWorld(opts: StudyOptions) {
   ];
   const DEPTH_NOTE = { easy: 'Apprentice (Casual & Warmup)', medium: 'Maester (Tactical Balance)', hard: 'Grand Archon (Deep Calculation)' };
   const COPY_RECT = [130, 1690, 640, 1780];
+  const STAKE_OPTS = [
+    { value: 'rated', cx: 385, title: 'RATED DUEL', sub: 'Counts for both your ranks', label: 'Rated duel' },
+    { value: 'friendly', cx: 885, title: 'FRIENDLY DUEL', sub: 'Play for the joy of it', label: 'Friendly duel' },
+  ];
   function drawArmyPage(st, name) {
     const { w: W, h: H } = PAGE_PX, cx = W / 2;
     return drawCanvas(W, H, (c) => {
@@ -887,11 +891,17 @@ export function createStudyWorld(opts: StudyOptions) {
         }
         rule(c, 1735);
       } else if (f === 'online') {
-        c.fillText('Share the courier link with your rival.', 130, 1398);
+        c.fillText('Choose the stakes, then share the courier link.', 130, 1398);
         rule(c, 1445);
-        c.fillStyle = INKC.crimson; c.font = '600 27px Cinzel, serif'; spacedText(c, 'SEALED ROOM DISPATCH', 130, 1495, 5, 'left');
-        c.fillStyle = INKC.dark; c.font = '600 46px "EB Garamond", serif'; c.fillText('Room · ' + roomId, 130, 1555);
-        c.fillStyle = INKC.body; c.font = 'italic 500 36px "EB Garamond", serif'; leftWrap(c, 'Share this secret courier link to duel across the realm with peer-to-peer audio.', 130, 1615, 1010, 46);
+        c.strokeStyle = 'rgba(110,80,45,.3)'; c.lineWidth = 1.6; c.beginPath(); c.moveTo(635, 1480); c.lineTo(635, 1600); c.stroke();
+        c.textAlign = 'center';
+        const signedIn = !!acct.session;
+        for (const o of STAKE_OPTS) {
+          c.fillStyle = INKC.dark; c.font = '700 38px Cinzel, serif'; c.fillText(o.title, o.cx, 1510);
+          c.fillStyle = INKC.body; c.font = 'italic 500 34px "EB Garamond", serif'; c.fillText(o.value === 'rated' && !signedIn ? 'Enlist first to play for rank' : o.sub, o.cx, 1566);
+        }
+        c.textAlign = 'left';
+        c.fillStyle = INKC.dark; c.font = '600 40px "EB Garamond", serif'; c.fillText('Room · ' + roomId, 130, 1645);
         const [x0, y0, x1, y1] = COPY_RECT;
         c.fillStyle = '#24120a'; c.beginPath(); c.roundRect(x0, y0, x1 - x0, y1 - y0, 8); c.fill();
         c.strokeStyle = '#b4893a'; c.lineWidth = 3; c.stroke();
@@ -1858,7 +1868,7 @@ export function createStudyWorld(opts: StudyOptions) {
   }
 
   // ---- Selections, spreads and their clickable regions (in page-canvas pixels) ----
-  const sel = { control: null, side: null, format: null, difficulty: null, copied: false, entry: null };
+  const sel = { control: null, side: null, format: null, difficulty: null, copied: false, entry: null, stake: null };
   // The ledger (sign-in spread): what is being written, what came back, and who is signed in
   const LEDGER = 3, EDIT = 4, RANK = 5;
   const ledger = { sub: null, status: '', statusOk: false, busy: false, sentTo: '', sentWhat: 'confirm', nameNote: null, providers: [], standing: null };
@@ -1884,7 +1894,7 @@ export function createStudyWorld(opts: StudyOptions) {
           ink: { cx: 640, cy: o.cy + 4, rx: 545, ry: 200, word: { x: 1010, y: o.cy - 176, size: 104, rot: -.14 } } })),
         right: formatRegions(),
       }),
-      missing: () => !sel.side ? 'CHOOSE YOUR ARMY' : !sel.format ? 'CHOOSE A GAME FORMAT' : (sel.format === 'vs-bot' && !sel.difficulty) ? 'CHOOSE ENGINE DEPTH' : null,
+      missing: () => !sel.side ? 'CHOOSE YOUR ARMY' : !sel.format ? 'CHOOSE A GAME FORMAT' : (sel.format === 'vs-bot' && !sel.difficulty) ? 'CHOOSE ENGINE DEPTH' : (sel.format === 'online' && !sel.stake) ? 'RATED OR FRIENDLY?' : null,
     },
     {   // only reached from the game's Profile button
       title: 'Commander’s profile', cta: 'APPLY · RETURN TO BOARD',
@@ -1955,6 +1965,8 @@ export function createStudyWorld(opts: StudyOptions) {
         ink: { cx: 640, cy: o.cy + 6, rx: 548, ry: 150, word: { x: 1018, y: o.cy - 132, size: 92, rot: -.12 } } })),
       ...(sel.format === 'vs-bot' ? DEPTH_OPTS.map(d => ({ group: 'difficulty', value: d.value, rect: [d.cx - 166, 1470, d.cx + 166, 1710], layer: 1, label: d.label,
         ink: { cx: d.cx, cy: 1590, rx: 168, ry: 108, word: null } })) : []),
+      ...(sel.format === 'online' ? STAKE_OPTS.map(o => ({ group: 'stake', value: o.value, rect: [o.cx - 245, 1462, o.cx + 245, 1610], layer: 1, label: o.label,
+        ink: { cx: o.cx, cy: 1538, rx: 238, ry: 74, word: null } })) : []),
       ...(sel.format === 'online' ? [{ action: 'copy', rect: COPY_RECT, label: 'Copy courier link' }] : []),
     ];
   }
@@ -1968,7 +1980,7 @@ export function createStudyWorld(opts: StudyOptions) {
   function openProfile(st) {
     if (mode !== 'game' || bookOpen || bookBusy || profile.on) return false;
     Object.assign(profile, { on: true, name: st.name, moves: st.moves, saved: { ...sel }, after: null });
-    Object.assign(sel, { control: st.control, side: st.side, format: st.format, difficulty: st.difficulty, copied: false });
+    Object.assign(sel, { control: st.control, side: st.side, format: st.format, difficulty: st.difficulty, copied: false, stake: st.format === 'online' ? (sel.stake || 'friendly') : sel.stake });
     order = [0, 1, 2]; spreadIdx = 2;
     for (const s of [0, 1, 2]) for (const side of ['left', 'right']) if (spreadTex[s][side]) pageTexture(s, side, true);   // rewritten for the match as it stands
     enterBook();
@@ -2038,7 +2050,7 @@ export function createStudyWorld(opts: StudyOptions) {
     if (sel[r.group] === r.value) return;
     sel[r.group] = r.value;
     if (r.group === 'side') pageTexture(spreadIdx, 'left', true);        // the note under "I." follows the chosen army
-    if (r.group === 'format' || r.group === 'difficulty') pageTexture(spreadIdx, 'right', true);   // section III is rewritten for the format
+    if (r.group === 'format' || r.group === 'difficulty' || r.group === 'stake') pageTexture(spreadIdx, 'right', true);   // section III is rewritten for the format
     if (profile.on) pageTexture(2, 'left', true);   // the commander's record follows the new choices
     if (r.group === 'entry') {   // the oath is rewritten for the way in; a guest goes straight on
       Object.assign(ledger, { sub: null, status: '' }); pageTexture(LEDGER, 'right', true);

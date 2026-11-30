@@ -5,8 +5,37 @@ import { WebSocketServer, WebSocket } from 'ws';
 import { Chess } from 'chess.js';
 import { createServer as createViteServer } from 'vite';
 
+// ---- Player accounts (Supabase): who is playing, and where rated results are written ----
+// The URL and publishable key are public; the secret key lives only in the server's environment (Render),
+// and without it rated games simply stay friendly.
+const SUPABASE_URL = process.env.SUPABASE_URL || 'https://xaurictspovpdevubdpl.supabase.co';
+const SUPABASE_PUBLISHABLE_KEY = process.env.SUPABASE_PUBLISHABLE_KEY || 'sb_publishable_b1_Rd8pHJdENa4NRYdReHw_pmTHpN2E';
+const SUPABASE_SECRET_KEY = process.env.SUPABASE_SECRET_KEY || '';
+
+// The signed-in player behind a login token, or null (guest, expired or forged token)
+async function verifyPlayer(token: unknown): Promise<string | null> {
+  if (typeof token !== 'string' || token.length < 20) return null;
+  try {
+    const r = await fetch(`${SUPABASE_URL}/auth/v1/user`, { headers: { apikey: SUPABASE_PUBLISHABLE_KEY, Authorization: `Bearer ${token}` } });
+    if (!r.ok) return null;
+    const u = await r.json();
+    return typeof u?.id === 'string' ? u.id : null;
+  } catch { return null; }
+}
+
+async function recordRatedGame(room: RoomState, result: 'w' | 'b' | 'draw', reason: string) {
+  const r = await fetch(`${SUPABASE_URL}/rest/v1/rpc/record_rated_game`, {
+    method: 'POST',
+    headers: { apikey: SUPABASE_SECRET_KEY, Authorization: `Bearer ${SUPABASE_SECRET_KEY}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ p_room: room.roomId, p_white: room.ratedPlayers!.w, p_black: room.ratedPlayers!.b, p_result: result, p_reason: reason, p_moves: room.moves.map((m) => m.san) }),
+  });
+  if (!r.ok) throw new Error(`record_rated_game ${r.status}: ${await r.text()}`);
+  return r.json();
+}
+
 interface PlayerConnection {
   id: string;
+  userId?: string | null;   // the signed-in account, once its token is checked
   name: string;
   side: 'w' | 'b';
   ws: WebSocket;
@@ -43,6 +72,10 @@ interface RoomState {
     offeredBy: 'w' | 'b';
   };
   lastActivity: number;
+  ratedWanted?: boolean;                        // the host asked for a rated duel
+  ratedPlayers?: { w: string; b: string };      // locked at the first move: this game counts for these two accounts
+  recorded?: boolean;
+  clock?: { enabled: boolean; minutes: number; left: { w: number; b: number }; lastAt: number | null };   // the server's own clock, so a rated time-out can be checked
 }
 
 const rooms = new Map<string, RoomState>();
@@ -87,6 +120,42 @@ function broadcastToRoom(room: RoomState, msg: any, excludeWs?: WebSocket) {
       spectator.ws.send(data);
     }
   }
+}
+
+// Rated if the host asked, both seats hold different signed-in accounts, and the server can record results
+function ratedState(room: RoomState) {
+  if (room.ratedPlayers) return { wanted: true, live: true, reason: '' };
+  const wanted = !!room.ratedWanted;
+  const w = room.white?.userId, b = room.black?.userId;
+  const reason = !wanted ? '' : !SUPABASE_SECRET_KEY ? 'Rated games are not switched on yet. This one is friendly.'
+    : !w || !b ? 'Both players must be signed in for a rated game. Until then it is friendly.'
+    : w === b ? 'You cannot play a rated game against yourself.' : '';
+  return { wanted, live: wanted && !reason, reason };
+}
+function sendRatedStatus(room: RoomState) {
+  const st = ratedState(room);
+  broadcastToRoom(room, { type: 'rated_status', wanted: st.wanted, live: st.live, reason: st.reason });
+}
+
+// Every way a game ends passes through here; a rated game is written to the ledger once
+function finishGame(room: RoomState, winner: 'w' | 'b' | 'draw', reason: string) {
+  room.status = 'ended';
+  room.result = reason;
+  room.pendingDraw = undefined;
+  if (!room.ratedPlayers || room.recorded || room.moves.length < 2) return;   // a game abandoned before both sides moved is not rated
+  room.recorded = true;
+  recordRatedGame(room, winner, reason)
+    .then((res) => broadcastToRoom(room, { type: 'rating_update', counted: !!res?.counted, w: res?.w, b: res?.b }))
+    .catch((err) => { console.error('[Rated] could not record game', err); room.recorded = false; });
+}
+
+// The server's clock for a rated game: charge the mover for the time since the last move
+function tickClock(room: RoomState, mover: 'w' | 'b') {
+  const c = room.clock;
+  if (!c?.enabled) return;
+  const now = Date.now();
+  if (c.lastAt !== null) c.left[mover] -= now - c.lastAt;   // the first move starts the clocks, as in the game
+  c.lastAt = now;
 }
 
 async function startServer() {
@@ -212,6 +281,7 @@ async function startServer() {
             room.hostName = playerName;
             room.hostSide = assignedSide;
             room.controlMode = controlMode;
+            if (room.moves.length === 0) room.ratedWanted = !!msg.rated;
           } else if (!whiteConnected && blackConnected) {
             assignedSide = 'w';
           } else if (whiteConnected && !blackConnected) {
@@ -253,6 +323,16 @@ async function startServer() {
           // Check if match is now active (both players present)
           if (room.white && room.black && room.status === 'waiting') {
             room.status = 'active';
+          }
+
+          // Who is behind this seat: checked against Supabase, then everyone hears whether the game is rated
+          if (assignedSide === 'w' || assignedSide === 'b') {
+            const seat = assignedSide === 'w' ? room.white! : room.black!;
+            verifyPlayer(msg.accessToken).then((userId) => {
+              if (seat.ws !== ws) return;   // the seat changed hands meanwhile
+              seat.userId = userId;
+              sendRatedStatus(room);
+            });
           }
 
           const opponent =
@@ -353,16 +433,19 @@ async function startServer() {
                 timestamp: Date.now(),
               };
               room.moves.push(record);
+              tickClock(room, moveResult.color as 'w' | 'b');
+              if (room.moves.length === 1 && ratedState(room).live) {   // the first move seals a rated game for these two accounts
+                room.ratedPlayers = { w: room.white!.userId!, b: room.black!.userId! };
+                sendRatedStatus(room);
+              }
 
               let gameOverReason: string | undefined;
               if (room.chess.isCheckmate()) {
                 gameOverReason = `Checkmate! ${moveResult.color === 'w' ? 'White' : 'Black'} wins!`;
-                room.status = 'ended';
-                room.result = gameOverReason;
+                finishGame(room, moveResult.color as 'w' | 'b', gameOverReason);
               } else if (room.chess.isDraw()) {
                 gameOverReason = 'Match drawn.';
-                room.status = 'ended';
-                room.result = gameOverReason;
+                finishGame(room, 'draw', gameOverReason);
               }
 
               broadcastToRoom(room, {
@@ -397,6 +480,10 @@ async function startServer() {
         }
 
         // 2. Undo Request & Response
+        if (type === 'request_undo' && room.ratedPlayers) {
+          ws.send(JSON.stringify({ type: 'error', message: 'Takebacks are off in rated games.' }));
+          return;
+        }
         if (type === 'request_undo') {
           if (clientSide === 'spectator') return;
           const opponent = clientSide === 'w' ? room.black : room.white;
@@ -467,8 +554,7 @@ async function startServer() {
           const { accept } = msg;
           if (room.pendingDraw) {
             if (accept) {
-              room.status = 'ended';
-              room.result = 'Draw agreed by both players.';
+              finishGame(room, 'draw', 'Draw agreed by both players.');
               broadcastToRoom(room, {
                 type: 'game_ended',
                 result: room.result,
@@ -487,9 +573,9 @@ async function startServer() {
         // 4. Resignation
         if (type === 'resign') {
           if (clientSide === 'spectator') return;
+          if (room.status === 'ended') return;
           const winner = clientSide === 'w' ? 'Black' : 'White';
-          room.status = 'ended';
-          room.result = `${clientSide === 'w' ? 'White' : 'Black'} resigned. ${winner} wins!`;
+          finishGame(room, clientSide === 'w' ? 'b' : 'w', `${clientSide === 'w' ? 'White' : 'Black'} resigned. ${winner} wins!`);
           broadcastToRoom(room, {
             type: 'game_ended',
             result: room.result,
@@ -500,6 +586,10 @@ async function startServer() {
         // 4b. Game clock: pass the clock setting and both times on to the rival
         if (type === 'clock_sync') {
           if (clientSide === 'spectator') return;
+          if (room.moves.length === 0 || msg.restart) {
+            const ms = (Number(msg.minutes) || 10) * 60000;
+            room.clock = { enabled: !!msg.enabled, minutes: Number(msg.minutes) || 10, left: { w: ms, b: ms }, lastAt: null };
+          }
           const opponent = clientSide === 'w' ? room.black : room.white;
           if (opponent && opponent.ws.readyState === WebSocket.OPEN) {
             opponent.ws.send(
@@ -518,10 +608,15 @@ async function startServer() {
         // 4c. A clock ran out: that side loses (either player's game may report it; the first report ends it)
         if (type === 'flag') {
           if (clientSide === 'spectator' || room.status === 'ended') return;
-          const flagged = msg.side === 'b' ? 'Black' : 'White';
+          const side: 'w' | 'b' = msg.side === 'b' ? 'b' : 'w';
+          if (room.ratedPlayers) {   // a rated time-out must agree with the server's own clock (2 s grace for the network)
+            const c = room.clock;
+            const left = !c?.enabled ? Infinity : c.left[side] - (room.chess.turn() === side && c.lastAt !== null ? Date.now() - c.lastAt : 0);
+            if (left > 2000) return;
+          }
+          const flagged = side === 'b' ? 'Black' : 'White';
           const winner = flagged === 'White' ? 'Black' : 'White';
-          room.status = 'ended';
-          room.result = `${flagged} ran out of time. ${winner} wins!`;
+          finishGame(room, side === 'w' ? 'b' : 'w', `${flagged} ran out of time. ${winner} wins!`);
           broadcastToRoom(room, {
             type: 'game_ended',
             result: room.result,
@@ -576,6 +671,10 @@ async function startServer() {
           room.moves = [];
           room.status = 'active';
           room.result = undefined;
+          room.ratedPlayers = undefined;
+          room.recorded = false;
+          if (room.clock) { const ms = room.clock.minutes * 60000; room.clock = { ...room.clock, left: { w: ms, b: ms }, lastAt: null }; }
+          setTimeout(() => sendRatedStatus(room), 0);
           broadcastToRoom(room, {
             type: 'rematch_started',
             fen: room.chess.fen(),

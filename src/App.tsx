@@ -200,6 +200,12 @@ export default function App() {
   }, []);
   const [showHowToPlay, setShowHowToPlay] = useState(false);
 
+  // Rated duels: what the server says about this game, and how my rating moved when it ended
+  const [ratedStatus, setRatedStatus] = useState<{ wanted: boolean; live: boolean; reason: string } | null>(null);
+  const [ratingChange, setRatingChange] = useState<{ delta: number; after: number; counted: boolean } | null>(null);
+  const [ratedNotice, setRatedNotice] = useState('');
+  useEffect(() => { if (!gameOver) setRatingChange(null); }, [gameOver]);   // eslint-disable-line react-hooks/exhaustive-deps
+
   // Player accounts (Supabase): a signed-in player keeps their name on every device
   const account = useAccount();
   const [accountOpen, setAccountOpen] = useState(false);
@@ -640,7 +646,18 @@ export default function App() {
       onGameEnded: (result) => {
         setGameOver({ winner: winnerFromResult(result), reason: result });
       },
+      onRatedStatus: (st) => {
+        setRatedStatus(st);
+        if (st.wanted && !st.live && st.reason) { setRatedNotice(st.reason); setTimeout(() => setRatedNotice(''), 6000); }
+      },
+      onRatingUpdate: (u) => {
+        const side = multiplayer.getMySide();
+        const mine = side === 'b' ? u.b : side === 'w' ? u.w : null;
+        if (mine) setRatingChange({ delta: mine.delta, after: mine.after, counted: u.counted });
+        window.dispatchEvent(new Event('shatranj-account-updated'));   // the profile and standings show the new rating
+      },
       onRematchStarted: (data) => {
+        setRatingChange(null);
         const chess = chessRef.current;
         chess.load(data.fen);
         setCurrentTurn(data.turn);
@@ -1419,6 +1436,7 @@ export default function App() {
 
   // The book was confirmed: name, control style, army, format and engine depth in one go
   const handleStudyComplete = (sel: StudySelection) => {
+    multiplayer.setRated(sel.format === 'online' && sel.stake === 'rated');
     const mode: ControlMode = sel.control === 'gesture' ? 'virtual' : 'voice';
     const name = sel.name || 'Grandmaster';
     setPlayerProfile((prev) => ({ ...prev, name, controlMode: mode }));
@@ -1452,6 +1470,7 @@ export default function App() {
   };
   // "Apply" in the profile chapter: only what changed is touched, so the match on the board carries on
   handleProfileApplyRef.current = (sel) => {
+    multiplayer.setRated(sel.format === 'online' && sel.stake === 'rated');
     const mode: ControlMode = sel.control === 'gesture' ? 'virtual' : sel.control;
     if (mode !== controlMode) handleSetControlMode(mode);
     if (sel.side !== playerProfile.side) {   // a new army means a new match
@@ -1771,6 +1790,7 @@ export default function App() {
         onSignOut={handleSignOut}
         onOpenProfile={handleOpenProfileBook}
         profileLabel={account.profile?.username}
+        ratedLive={gameMode === 'online' && !!ratedStatus?.live}
       />
       )}
 
@@ -1886,6 +1906,9 @@ export default function App() {
         <GameOverModal
           winner={gameOver.winner}
           reason={gameOver.reason}
+          ratingLine={ratingChange ? (ratingChange.counted
+            ? `Rating ${ratingChange.after - ratingChange.delta} → ${ratingChange.after} (${ratingChange.delta >= 0 ? '+' : ''}${ratingChange.delta})`
+            : 'Rated game saved · no rating change (3 a day with the same rival)') : undefined}
           onRestart={handleResetGame}
           onClose={() => setGameOver(null)}
         />
@@ -1897,6 +1920,12 @@ export default function App() {
           controlMode={controlMode}
           onClose={() => setShowHowToPlay(false)}
         />
+      )}
+
+      {ratedNotice && (
+        <div role="status" className="fixed left-1/2 -translate-x-1/2 bottom-24 z-50 hud-paper px-4 py-2 rounded-full font-cormorant italic text-base pointer-events-none animate-in fade-in duration-300">
+          {ratedNotice}
+        </div>
       )}
 
       <AccountModal

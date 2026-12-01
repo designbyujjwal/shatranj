@@ -57,6 +57,7 @@ export function createStudyWorld(opts: StudyOptions) {
   if (!document.getElementById('study-fonts')) { const l = document.createElement('link'); l.id = 'study-fonts'; l.rel = 'stylesheet'; l.href = FONTS_HREF; document.head.appendChild(l); }
   const styleEl = document.createElement('style'); styleEl.textContent = STUDY_CSS; document.head.appendChild(styleEl);
   const ui = document.createElement('div'); ui.id = 'study-ui'; ui.innerHTML = STUDY_MARKUP.split('%BASE%').join(import.meta.env.BASE_URL); document.body.appendChild(ui);
+  if (opts.startInGame) document.getElementById('landing').classList.add('hidden');   // straight to the board: the landing card never shows, even while the room loads
 
   let camPos = new THREE.Vector3(), focusM = 1.3;
   // Units are metres. Desk top is y = 0, board centred at the origin, White sits toward +z.
@@ -426,7 +427,9 @@ export function createStudyWorld(opts: StudyOptions) {
         gltf = await loader.parseAsync(bytes.buffer, '');
       } else {
         const url = files[n] || MODEL_DIR + n + '.glb';
-        gltf = await loader.loadAsync(url).catch(e => { throw new Error(`the ${n} model (${url}) did not load: ${e.message}`); });
+        for (let tries = 1; !gltf; tries++) {   // a dropped download gets two more chances before the room gives up
+          gltf = await loader.loadAsync(url).catch(e => { if (tries >= 3) throw new Error(`the ${n} model (${url}) did not load: ${e.message}`); return new Promise(r => setTimeout(r, 800 * tries)).then(() => null); });
+        }
       }
       gltf.scene.traverse(c => { if (c.isMesh && !GEO[k]) GEO[k] = c.geometry; });
       GEO[k] = toCreasedNormals(GEO[k], Math.PI / 5);   // smooth the facets, keep genuinely sharp edges crisp
@@ -2522,7 +2525,16 @@ export function createStudyWorld(opts: StudyOptions) {
     if (++shown === 3) document.getElementById('veil').classList.add('gone');
     return true;
   }
-  const ready$ = boot();
+  // If the room cannot be built, say so plainly instead of leaving a black screen
+  const ready$ = boot().catch((err) => {
+    const veil = document.getElementById('veil');
+    if (veil && !disposed) {
+      veil.innerHTML = '<div style="display:grid;gap:22px;justify-items:center;text-align:center"><span>THE TABLE COULD NOT BE SET</span><button class="join" type="button">TRY AGAIN</button></div>';
+      veil.querySelector('button').onclick = () => location.reload();
+      veil.classList.remove('gone');
+    }
+    throw err;
+  });
 
   return {
     world, ready: ready$, tick, onResize,

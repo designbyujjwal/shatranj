@@ -2,8 +2,9 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { OnboardingLayout } from './OnboardingLayout';
 import { FlowingPaper } from './FlowingPaper';
 import { CourierEnvelopeIntro } from './CourierEnvelopeIntro';
+import { ProfileInkPage } from './ProfileInkPage';
 import type { PieceColor, ControlMode } from '../types';
-import { fetchEnabledProviders, signInWithProvider, friendlyError, signUp, signIn, sendPasswordReset, usernameAvailable, USERNAME_RULE, type SocialProvider } from '../services/account';
+import { fetchEnabledProviders, signInWithProvider, friendlyError, signUp, signIn, sendPasswordReset, usernameAvailable, USERNAME_RULE, isStandInUsername, type SocialProvider } from '../services/account';
 
 interface CourierInviteScreenProps {
   isOpen: boolean;
@@ -32,6 +33,10 @@ interface CourierInviteScreenProps {
 }
 
 const NAME_FORM_ID = 'invite-commander-name-form';
+// Read before the study clears it: this load is the return from Google or Facebook, on an invite link
+const BACK_FROM_PROVIDER = (() => {
+  try { return !!sessionStorage.getItem('shatranj_oauth') && /[?&]room=/.test(window.location.search); } catch { return false; }
+})();
 /** The sheet's margins, in steps of the page's type size (--folio-size) so they grow with it. */
 const FOLIO_PADDING = 'calc(var(--folio-size) * 3.875) calc(var(--folio-size) * 4.875) calc(var(--folio-size) * 3.625)';
 
@@ -65,6 +70,17 @@ export const CourierInviteScreen: React.FC<CourierInviteScreenProps> = ({
   const [sheetMsg, setSheetMsg] = useState('');
   const [sentWhat, setSentWhat] = useState<'confirm' | 'reset'>('confirm');
   const enterAfterSignIn = React.useRef(false);
+  // The ledger page that inks the new entry: 'wait' for the account to load, then 'ink', then 'ready' to take a seat
+  const [inkPage, setInkPage] = useState<null | 'wait' | 'ink' | 'ready'>(() => (BACK_FROM_PROVIDER && rated ? 'wait' : null));
+  useEffect(() => {
+    if (inkPage !== 'wait' || !account) return;
+    setInkPage(account.signedIn && account.displayName ? 'ink' : account.signedIn ? 'wait' : null);   // the sign-in did not finish: back to the invitation
+  }, [inkPage, account]);
+  useEffect(() => {   // the profile may never arrive: don't keep the player waiting on a blank page
+    if (inkPage !== 'wait') return;
+    const t = setTimeout(() => setInkPage((v) => (v === 'wait' ? null : v)), 8000);
+    return () => clearTimeout(t);
+  }, [inkPage]);
   useEffect(() => { if (!isOpen) setEmailSheet(null); }, [isOpen]);
   // Is the username free? Asked a moment after typing stops
   useEffect(() => {
@@ -93,7 +109,7 @@ export const CourierInviteScreen: React.FC<CourierInviteScreenProps> = ({
   }, [defaultPlayerName]);
 
   // The invitation arrives sealed: the envelope plays once each time the screen opens
-  const [letterOpened, setLetterOpened] = useState(false);
+  const [letterOpened, setLetterOpened] = useState(BACK_FROM_PROVIDER && rated);   // back from signing in: the envelope was already opened
   const handleLetterOpened = useCallback(() => setLetterOpened(true), []);
   useEffect(() => { if (!isOpen) setLetterOpened(false); }, [isOpen]);
 
@@ -102,8 +118,7 @@ export const CourierInviteScreen: React.FC<CourierInviteScreenProps> = ({
     setEmailSheet(null);
     if (enterAfterSignIn.current && roomCode) {
       enterAfterSignIn.current = false;
-      const side: PieceColor = effectiveHostSide === 'b' ? 'w' : 'b';
-      setTimeout(() => onEnterBattle(roomCode, account.displayName || 'Challenger', side, effectiveMode), 650);   // after the sheet has slid away
+      setInkPage('wait');   // the email sheet slides away and a blank ledger page rises in its place
     }
   }, [account?.signedIn, account?.displayName]);   // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -152,13 +167,13 @@ export const CourierInviteScreen: React.FC<CourierInviteScreenProps> = ({
     {!letterOpened && <CourierEnvelopeIntro onDone={handleLetterOpened} />}
     <OnboardingLayout
       id="courier-invite-screen-overlay"
-      onBack={emailSheet ? () => setEmailSheet(null) : onCancel || onClose}
+      onBack={emailSheet ? () => setEmailSheet(null) : inkPage ? undefined : onCancel || onClose}
       backLabel={emailSheet ? 'Back' : 'Decline'}
       contentMaxWidthClass="max-w-none"
     >
       <div className="courier-folio">
       <div className="courier-stack">
-      <div className={`courier-sheet${emailSheet ? ' is-under' : ''}`} aria-hidden={!!emailSheet}>
+      <div className={`courier-sheet${emailSheet || inkPage ? ' is-under' : ''}`} aria-hidden={!!emailSheet || !!inkPage}>
       <FlowingPaper id="courier-invite-codex-folio" padding={FOLIO_PADDING}>
         <div className="folio">
           <div className="folio-head">
@@ -228,7 +243,16 @@ export const CourierInviteScreen: React.FC<CourierInviteScreenProps> = ({
       </FlowingPaper>
       </div>
 
-      {emailSheet && (
+      {inkPage && (
+        <div className="courier-sheet courier-sheet-email" key="ink-sheet">
+          <FlowingPaper id="courier-ink-folio" padding={FOLIO_PADDING}>
+            <div className="folio">
+              {inkPage === 'wait' || !account?.displayName ? <div className="ink-page" aria-label="Opening the ledger" /> : <ProfileInkPage displayName={account.displayName} username={account.username && !isStandInUsername(account.username) ? account.username : undefined} rating={account.rating} hostName={effectiveHostName} onInked={() => setInkPage('ready')} />}
+            </div>
+          </FlowingPaper>
+        </div>
+      )}
+      {emailSheet && !inkPage && (
         <div className="courier-sheet courier-sheet-email" key="email-sheet">
           <FlowingPaper id="courier-ledger-folio" padding={FOLIO_PADDING}>
             <div className="folio">
@@ -291,7 +315,12 @@ export const CourierInviteScreen: React.FC<CourierInviteScreenProps> = ({
 
       {/* Right beneath the page, as under the open book: the gold cartouche */}
       <div className="folio-cta">
-        {emailSheet ? (
+        {inkPage ? (
+          <button type="button" className="join" disabled={inkPage !== 'ready'}
+            onClick={() => onEnterBattle(roomCode, account?.displayName || 'Challenger', assignedSide, effectiveMode)}>
+            {inkPage === 'ready' ? 'TAKE YOUR SEAT' : 'THE LEDGER IS WRITING…'}
+          </button>
+        ) : emailSheet ? (
           emailSheet === 'sent'
             ? <button type="button" className="join" onClick={() => setEmailSheet(null)}>{sheetCta}</button>
             : <button type="submit" form="invite-ledger-form" disabled={!sheetReady || busy} className="join">{sheetCta}</button>

@@ -463,6 +463,10 @@ button.hud-paper:active { transform: scale(.96); }
   100% { transform: none; z-index: 2; filter: none; }
 }
 @media (prefers-reduced-motion: reduce) { .courier-sheet-email { animation: none; } .courier-sheet { transition: none; } }
+/* After signing in from an invite: a blank ledger page rises and the player's entry inks itself in */
+.ink-page { position: relative; width: 100%; aspect-ratio: 42 / 24; }
+.ink-page canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.ink-page-glow { filter: blur(3px); }
 .folio-gap { margin-top: 1.1em; }
 .folio-label-row { display: flex; justify-content: space-between; align-items: baseline; }
 .folio-label-row i { font: italic 500 1.05em 'EB Garamond', serif; letter-spacing: 0; text-transform: none; }

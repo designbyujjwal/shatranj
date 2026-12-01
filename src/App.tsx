@@ -222,10 +222,10 @@ export default function App() {
   useEffect(() => { if (account.returnError && !showOnboarding) setAccountOpen(true); }, [account.returnError]);   // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     const p = account.profile;
-    if (!p || showOnboarding || !isStandInUsername(p.username) || sessionStorage.getItem('shatranj_asked_username')) return;   // at the study the book asks instead
+    if (!p || showOnboarding || showCourierInvite || !isStandInUsername(p.username) || sessionStorage.getItem('shatranj_asked_username')) return;   // at the study the book asks instead; an invite asks once the player is seated
     sessionStorage.setItem('shatranj_asked_username', '1');
     setAccountOpen(true);
-  }, [account.profile]);
+  }, [account.profile, showCourierInvite]);   // eslint-disable-line react-hooks/exhaustive-deps
   // The account's name becomes the player's name (the study's ledger and landing follow the account themselves)
   useEffect(() => {
     const p = account.profile;

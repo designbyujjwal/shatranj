@@ -3,6 +3,7 @@
 // database's row-level rules decide what each visitor may read or change (see supabase/migrations).
 import { useEffect, useState } from 'react';
 import { createClient, type Session } from '@supabase/supabase-js';
+import { track } from './analytics';
 
 const env = (import.meta as any).env || {};
 const SUPABASE_URL: string = env.VITE_SUPABASE_URL || 'https://xaurictspovpdevubdpl.supabase.co';
@@ -83,12 +84,14 @@ export async function signUp(email: string, password: string, username: string, 
   if (data.user && data.user.identities && data.user.identities.length === 0) {
     throw new Error('already registered');
   }
+  track('account/signup-email');
   return !!data.session;
 }
 
 export async function signIn(email: string, password: string) {
   const { error } = await supabase.auth.signInWithPassword({ email, password });
   if (error) throw error;
+  track('account/signin-email');
 }
 
 export type SocialProvider = 'google' | 'facebook';
@@ -200,3 +203,16 @@ export function useAccount(): AccountState {
     clearRecovering: () => setRecovering(false),
   };
 }
+
+// Back from Google or Facebook: counted once, as a new account if it still has a stand-in username
+(() => {
+  let via: string | null = null;
+  try { via = sessionStorage.getItem('shatranj_oauth'); } catch { /* private mode */ }
+  if (!via) return;
+  supabase.auth.getSession().then(async ({ data }) => {
+    const id = data.session?.user.id;
+    if (!id) return;
+    const p = await fetchProfile(id).catch(() => null);
+    track(`account/${!p || isStandInUsername(p.username) ? 'signup' : 'signin'}-${via}`);
+  });
+})();

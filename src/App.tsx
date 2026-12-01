@@ -24,6 +24,10 @@ import { FullscreenButton } from './components/FullscreenButton';
 import { IntroSplash } from './components/IntroSplash';
 import { AccountModal } from './components/AccountModal';
 import { useAccount, isStandInUsername, signOut as accountSignOut } from './services/account';
+import { track } from './services/analytics';
+
+// "game/vs-bot/voice", "game/online-rated/gesture" and so on, for the anonymous counter
+const controlName = (m: ControlMode) => (m === 'virtual' ? 'gesture' : m);
 import { SpatialPointer } from './components/SpatialPointer';
 import { PromotionModal } from './components/PromotionModal';
 import { GameOverModal } from './components/GameOverModal';
@@ -719,6 +723,7 @@ export default function App() {
     chosenControlMode?: ControlMode
   ) => {
     setGameMode('online');
+    track(`game/online-${multiplayer.isRated() || inviteOnLoad?.rated ? 'rated' : 'friendly'}/${controlName(chosenControlMode ?? controlMode)}`);
     setShowMultiplayerModal(false);
     setShowCourierInvite(false);
     if (typeof window !== 'undefined') {
@@ -1428,6 +1433,7 @@ export default function App() {
       handleStartOnlineMatch(config.roomId, chosenName || 'Player 1', config.side, chosenMode);
     } else {
       handleResetGame();
+      if (config.gameMode !== 'online') track(`game/${config.gameMode}/${controlName(chosenMode)}`);
     }
 
     setTimeout(() => {
@@ -1485,6 +1491,7 @@ export default function App() {
     if (sel.format !== gameMode) {
       handleSetGameMode(sel.format);
       if (sel.format === 'online') handleStartOnlineMatch(sel.roomId, playerProfile.name || 'Player 1', playerProfile.side, mode);
+      else track(`game/${sel.format}/${controlName(mode)}`);
     }
   };
   // The book is shut and the camera is back over the board; carry out a standing order if one was tapped

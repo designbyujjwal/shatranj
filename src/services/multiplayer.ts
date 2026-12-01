@@ -76,6 +76,7 @@ class MultiplayerService {
   private callbacks: MultiplayerCallbacks = {};
   private wantRated = false;   // the host's choice in the book: a rated duel (only counts if both are signed in)
   public setRated(on: boolean) { this.wantRated = on; }
+  public isRated() { return this.wantRated; }
 
   // Heartbeat & Auto-reconnect
   private pingInterval: any = null;

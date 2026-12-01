@@ -1285,6 +1285,17 @@ export function createStudyWorld(opts: StudyOptions) {
     const pages = {};
     const makePage = (side, gutterOnLeft, x) => {
       const mat = paperMat(), geo = pageGeo(gutterOnLeft);
+      const print = { value: 2 }, paper = { value: blank }, printOrder = { value: blank };
+      mat.onBeforeCompile = (s) => {   // a page can rise out of blank paper: its ink surfaces in the order uPrintOrder gives as uPrint grows
+        Object.assign(s.uniforms, { uPrint: print, uPaper: paper, uPrintOrder: printOrder });
+        s.fragmentShader = 'uniform float uPrint;\nuniform sampler2D uPaper;\nuniform sampler2D uPrintOrder;\n' + s.fragmentShader
+          .replace('#include <map_fragment>', `vec4 inkPage = texture2D(map, vMapUv), bare = texture2D(uPaper, vMapUv);
+  float ord = texture2D(uPrintOrder, vMapUv).r, shown = smoothstep(ord, ord + .05, uPrint);
+  float wet = shown * (1. - smoothstep(ord + .03, ord + .28, uPrint)) * clamp(length(bare.rgb - inkPage.rgb) * 3., 0., 1.);   // fresh ink: darker, with a faint warm glow
+  vec4 sampledDiffuseColor = mix(bare, inkPage, shown); sampledDiffuseColor.rgb *= 1. - .45 * wet;
+  diffuseColor *= sampledDiffuseColor;`)
+          .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n  totalEmissiveRadiance += vec3(1., .6, .22) * wet * .35;');
+      };
       const mesh = new THREE.Mesh(geo, mat); mesh.position.set(x, pageY, 0); mesh.receiveShadow = true; mesh.userData.side = side;
       const layers = [0, 1].map((k) => {
         const prog = { value: 0 }, order = { value: blank };
@@ -1296,7 +1307,7 @@ export function createStudyWorld(opts: StudyOptions) {
         const ink = new THREE.Mesh(geo, m); ink.position.y = .00015 * (k + 1); ink.visible = false; mesh.add(ink);
         return { mesh: ink, mat: m, prog, order, key: null };
       });
-      pages[side] = { mesh, mat, layers, hover: 0 };
+      pages[side] = { mesh, mat, layers, hover: 0, print, paper, printOrder };
       return mesh;
     };
     bottom.add(makePage('right', true, -.0015));                          // right page, gutter on its left
@@ -1824,7 +1835,7 @@ export function createStudyWorld(opts: StudyOptions) {
   function showBookUI(on) { bookUI.classList.toggle('hidden', !on); bookUI.setAttribute('aria-hidden', String(!on)); }
   // Transitions are queued: a click made while the book is still moving runs as soon as that move finishes
   let bookTask = Promise.resolve();
-  function enterBook() { bookTask = bookTask.then(doEnterBook); return bookTask; }
+  function enterBook(instant = false) { bookTask = bookTask.then(() => doEnterBook(instant)); return bookTask; }
   function closeBook(next) { bookTask = bookTask.then(() => doCloseBook(next)); return bookTask; }
   function turnPage(dir) { bookTask = bookTask.then(() => doTurnPage(dir)); return bookTask; }
   // Crisp mode for play: no depth-of-field, grain, vignette or warm grade; full-resolution render
@@ -1847,14 +1858,20 @@ export function createStudyWorld(opts: StudyOptions) {
     if (keySpot) { const k0 = keySpot.intensity, k1 = (on ? LAMP_READ : LAMP_ON) * LS; animate(.8, (t) => { keySpot.intensity = lerp(k0, k1, t); }); }   // ease the lamp down while reading
     setRes(sharp);
   }
-  async function doEnterBook() {
+  async function doEnterBook(instant) {
     if (bookOpen) return; bookBusy = true;
     applySpread(spreadIdx);
     setMode('book');
     setRes(true);   // full resolution from the first frame of the move, so nothing stalls when the book lands open
-    await moveBook(BOOK_READ, 1.3);
-    await animate(1.5, (t) => { bookRig.setOpen(ease(t)); renderer.shadowMap.needsUpdate = true; });
+    if (instant) {   // back from Google or Facebook: the book is still lying open where it was left
+      tween = null; const v = viewFor('book'); camPos.copy(v.pos); camTarget.copy(v.target); focusM = v.focus;
+      bookGroup.position.copy(BOOK_READ.pos); bookGroup.rotation.y = BOOK_READ.rot; bookRig.setOpen(1); renderer.shadowMap.needsUpdate = true;
+    } else {
+      await moveBook(BOOK_READ, 1.3);
+      await animate(1.5, (t) => { bookRig.setOpen(ease(t)); renderer.shadowMap.needsUpdate = true; });
+    }
     bookOpen = true; bookBusy = false; showBookUI(true); setReading(true);
+    if (instant) stepAnims(99);   // lights and grade already in their reading state
   }
   async function doCloseBook(next) {
     if (!bookOpen) { if (mode !== next) setMode(next); return; }
@@ -2018,9 +2035,40 @@ export function createStudyWorld(opts: StudyOptions) {
       else L.prog.value = 1.02;
     });
   }
+  // ---- Printing: once someone signs in, the page after the ledger is blank, and their rank inks itself onto it ----
+  let printing = null;   // the spread whose pages are still blank paper
+  const PRINT_PAPER = { left: [true, 23], right: [false, 29] };   // the rank spread's paper, as in its pageChrome
+  const printSheets = {};
+  function printSheet(side) {   // blank paper for that side, and the order its ink surfaces in
+    if (printSheets[side]) return printSheets[side];
+    const [gutter, seed] = PRINT_PAPER[side], r = rnd32(seed + 101);
+    const paper = drawCanvas(PAGE_PX.w, PAGE_PX.h, (c, W, H) => drawParchment(c, W, H, gutter, seed));
+    const wells = Array.from({ length: 7 }, () => [r(), r() * .9, .6 + r() * .6]);   // where the ink first wells up
+    const ow = 160, oh = 258, order = drawCanvas(ow, oh, (c) => {
+      const img = c.createImageData(ow, oh);
+      for (let y = 0; y < oh; y++) for (let x = 0; x < ow; x++) {
+        const u = x / ow, v = y / oh;
+        let d = 9; for (const [wx, wy, k] of wells) d = Math.min(d, Math.hypot((u - wx) * .62, v - wy) * k);
+        const t = .38 * v + .42 * Math.min(1, d * 1.6) + .2 * fbm(x / 5 + seed, y / 12, 3);   // spreads out from the wells, along the fibres, roughly top to bottom
+        const i = (y * ow + x) * 4; img.data[i] = img.data[i + 1] = img.data[i + 2] = Math.min(255, t * 255); img.data[i + 3] = 255;
+      }
+      c.putImageData(img, 0, 0);
+    });
+    return (printSheets[side] = { canvas: paper, paper: tex(paper), order: tex(order, { srgb: false }) });
+  }
+  async function printSpread(s) {   // the blank pages fill with ink, the left page a little ahead of the right
+    if (printing !== s || spreadIdx !== s) { printing = null; return; }
+    turning = true; updateCta();
+    const rise = (side, wait) => animate(wait, () => {}).then(() => animate(2.6, (t) => { bookRig.pages[side].print.value = -.1 + 1.25 * t; }));
+    await Promise.all([rise('left', .01), rise('right', .7)]);
+    printing = null; for (const side of ['left', 'right']) bookRig.pages[side].print.value = 2;
+    turning = false; updateCta();
+  }
   function setPage(s, side) {
     const P = bookRig.pages[side];
     P.mat.map = pageTexture(s, side);
+    if (printing === s) { const sh = printSheet(side); P.paper.value = sh.paper; P.printOrder.value = sh.order; }
+    P.print.value = printing === s ? -.1 : 2;
     P.layers.forEach(L => { L.mesh.visible = false; L.key = null; L.mat.opacity = 1; });
     applyInk(s, side);
   }
@@ -2062,10 +2110,10 @@ export function createStudyWorld(opts: StudyOptions) {
   }
   // Page turn: the leaf lifts from one side and lands on the other, carrying the old page on its front and the new one on its back
   function composePage(s, side, mirror) {
-    const base = pageTexture(s, side).image, c = drawCanvas(base.width, base.height, (x) => {
+    const blankNow = printing === s, base = blankNow ? printSheet(side).canvas : pageTexture(s, side).image, c = drawCanvas(base.width, base.height, (x) => {
       if (mirror) { x.translate(base.width, 0); x.scale(-1, 1); }
       x.drawImage(base, 0, 0);
-      for (const r of chosenOn(s, side)) x.drawImage(drawInk(r.ink).canvas, 0, 0);
+      if (!blankNow) for (const r of chosenOn(s, side)) x.drawImage(drawInk(r.ink).canvas, 0, 0);
     });
     return tex(c);
   }
@@ -2136,9 +2184,12 @@ export function createStudyWorld(opts: StudyOptions) {
     }, 400);
   }
   // Past the ledger to the first chapter; once signed in the ledger is no longer in the way back
-  function leaveLedger() {   // signed in now: the next page is their rank; a guest goes on to the first chapter
-    if (acct.session && !profile.on) order = [LEDGER, RANK, 0, 1];
-    return turnPage(1).then(() => { if (acct.session && !profile.on) { order = baseOrder(); updateCta(); } });
+  function leaveLedger() {   // signed in now: the next page is blank, and their rank inks itself onto it; a guest goes on to the first chapter
+    if (!acct.session || profile.on) return turnPage(1);
+    order = [LEDGER, RANK, 0, 1]; printing = RANK;
+    turnPage(1);
+    bookTask = bookTask.then(() => printSpread(RANK)).then(() => { order = baseOrder(); updateCta(); });
+    return bookTask;
   }
   async function ledgerRun(fn) {
     ledger.busy = true; updateCta(); ledgerSay('');
@@ -2272,20 +2323,27 @@ export function createStudyWorld(opts: StudyOptions) {
     let via = null; try { via = sessionStorage.getItem('shatranj_oauth'); sessionStorage.removeItem('shatranj_oauth'); } catch { /* private mode */ }
     if (!via && !RETURN_ERROR) return;
     if (opts.startInGame || mode !== 'landing') return;   // came back mid-game: the pop-up there handles it
+    // The book is already open at the ledger, as it was left; the account is read while it waits
+    Object.assign(sel, { entry: 'signin' }); Object.assign(ledger, { sub: null, status: 'One moment…', statusOk: true, busy: true });
+    order = [LEDGER, RANK, 0, 1]; spreadIdx = LEDGER;
+    for (const side of ['left', 'right']) if (spreadTex[LEDGER][side]) pageTexture(LEDGER, side, true);
+    await enterBook(true);
     await loadAccount();
+    ledger.busy = false;
+    let welcome = false;
     if (acct.session && acct.profile) {
       if (isStandInUsername(acct.profile.username)) {
         Object.assign(sel, { entry: 'signup' }); Object.assign(ledger, { sub: 'username', status: '' });
         document.getElementById('ledgerDisplay').value = acct.profile.display_name || '';
         document.getElementById('ledgerUsername').value = '';
-        order = [LEDGER, RANK, 0, 1]; spreadIdx = LEDGER;
-      } else { order = baseOrder(); spreadIdx = RANK; }
+      } else { Object.assign(ledger, { status: `Welcome back, ${acct.profile.display_name || 'commander'}.`, statusOk: true }); welcome = true; }
     } else {
-      Object.assign(sel, { entry: sel.entry || 'signin' }); Object.assign(ledger, { sub: null, status: RETURN_ERROR || 'The sign-in did not finish. Please try again.', statusOk: false });
-      order = baseOrder(); spreadIdx = LEDGER; bookHint.textContent = ledger.status;
+      Object.assign(ledger, { sub: null, status: RETURN_ERROR || 'The sign-in did not finish. Please try again.', statusOk: false });
+      order = baseOrder();
     }
-    for (const side of ['left', 'right']) if (spreadTex[LEDGER][side]) pageTexture(LEDGER, side, true);
-    enterBook();
+    bookHint.textContent = ledger.status;
+    pageTexture(LEDGER, 'right', true); applySpread(LEDGER);
+    if (welcome) { await animate(.9, () => {}); leaveLedger(); }
   }
   const authSub = supabase.auth.onAuthStateChange((event) => {
     if (event === 'SIGNED_IN' || event === 'SIGNED_OUT' || event === 'USER_UPDATED' || event === 'INITIAL_SESSION') setTimeout(() => { if (!disposed) loadAccount(); }, 0);

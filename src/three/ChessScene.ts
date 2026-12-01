@@ -1177,10 +1177,11 @@ export class ChessSceneManager {
       }
     }
 
-    if (movingPiece.userData.type === 'p' && from[0] !== to[0]) {
+    // En passant only: a pawn moving diagonally onto an empty square takes the enemy pawn beside it
+    if (movingPiece.userData.type === 'p' && from[0] !== to[0] && capturedEntries.length === 0) {
       const capturedPawnSq = `${to[0]}${from[1]}` as Square;
       for (const [id, piece] of this.pieceObjects.entries()) {
-        if (piece.userData.square === capturedPawnSq && piece.userData.color !== movingPiece.userData.color) {
+        if (piece.userData.square === capturedPawnSq && piece.userData.type === 'p' && piece.userData.color !== movingPiece.userData.color) {
           capturedEntries.push({ id, piece });
         }
       }

@@ -723,7 +723,7 @@ export default function App() {
     chosenControlMode?: ControlMode
   ) => {
     setGameMode('online');
-    track(`game/online-${multiplayer.isRated() || inviteOnLoad?.rated ? 'rated' : 'friendly'}/${controlName(chosenControlMode ?? controlMode)}`);
+    track(`game/online-${multiplayer.isRated() ? 'rated' : 'friendly'}/${controlName(chosenControlMode ?? controlMode)}`);
     setShowMultiplayerModal(false);
     setShowCourierInvite(false);
     if (typeof window !== 'undefined') {
@@ -771,6 +771,9 @@ export default function App() {
     assignedSide: PieceColor,
     decreedMode: ControlMode
   ) => {
+    // The friend may open the room before the host has confirmed: the link says whether the duel is rated
+    multiplayer.setRated(!!inviteOnLoad?.rated && inviteOnLoad.roomCode === roomCode);
+
     // 1. Update player profile and persistence
     setPlayerProfile((prev) => ({
       ...prev,

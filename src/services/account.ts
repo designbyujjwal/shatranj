@@ -139,6 +139,17 @@ export async function fetchProfile(id: string): Promise<PlayerProfile | null> {
   return data as PlayerProfile | null;
 }
 
+// Where a rating stands in the ledger: one more than the players rated above it
+export async function fetchLedgerPlace(rating: number): Promise<{ rank: number; total: number }> {
+  const [above, all] = await Promise.all([
+    supabase.from('profiles').select('id', { count: 'exact', head: true }).gt('rating', rating),
+    supabase.from('profiles').select('id', { count: 'exact', head: true }),
+  ]);
+  if (above.error) throw above.error;
+  if (all.error) throw all.error;
+  return { rank: (above.count ?? 0) + 1, total: all.count ?? 1 };
+}
+
 export async function updateProfile(id: string, fields: { username?: string; display_name?: string }) {
   const { error } = await supabase.from('profiles').update(fields).eq('id', id);
   if (error) throw error;

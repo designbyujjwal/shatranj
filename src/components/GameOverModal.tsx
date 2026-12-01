@@ -7,6 +7,8 @@ interface GameOverModalProps {
   winner: 'w' | 'b' | 'draw' | null;
   reason: string;
   ratingLine?: string;   // a rated duel: "Rating 1500 → 1516 (+16)"
+  placeLine?: string;    // and where that leaves the player: "3rd of 40 in the ledger"
+  onSeeLedger?: () => void;   // opens the standings in the book
   onRestart: () => void;
   onClose?: () => void;
 }
@@ -154,7 +156,7 @@ const Embers: React.FC<{ strikeRef: React.RefObject<HTMLDivElement>; burst: bool
   return <canvas ref={canvasRef} className="victory-embers" aria-hidden="true" />;
 };
 
-export const GameOverModal: React.FC<GameOverModalProps> = ({ winner, reason, ratingLine, onRestart, onClose }) => {
+export const GameOverModal: React.FC<GameOverModalProps> = ({ winner, reason, ratingLine, placeLine, onSeeLedger, onRestart, onClose }) => {
   const [isMinimized, setIsMinimized] = useState(false);
   // Once the entrance has played, reopening from "Inspect board" shows the screen at rest
   const [introPlayed, setIntroPlayed] = useState(false);
@@ -248,6 +250,9 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({ winner, reason, ra
         {ratingLine && (
           <p className="mt-2 font-cinzel text-xs sm:text-sm tracking-[0.18em] uppercase text-[#ecd29a] animate-in fade-in duration-500">{ratingLine}</p>
         )}
+        {placeLine && (
+          <p className="mt-1 font-cormorant italic text-base sm:text-lg text-[#e9dcc0]/85 animate-in fade-in duration-500">{placeLine}</p>
+        )}
 
         {/* Sovereign decree */}
         <div className="victory-rise mt-5 px-5 py-3 border-y border-[#c99a4b]/35" style={rise(2600)}>
@@ -258,6 +263,16 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({ winner, reason, ra
         {/* Actions: the same gold cartouche as the landing page and the book */}
         <div className="mt-6 flex flex-col items-center gap-3" style={{ ['--col' as any]: 'min(340px, 86vw)' }}>
           <button type="button" className="join victory-rise" style={rise(2850)} onClick={onRestart}>CONTINUE</button>
+          {onSeeLedger && (
+            <button
+              type="button"
+              onClick={onSeeLedger}
+              className="victory-rise font-cinzel text-xs tracking-[0.24em] uppercase text-[#ecd29a] hover:text-[#f3e3bf] underline underline-offset-4 decoration-[#c99a4b]/50 transition-colors cursor-pointer"
+              style={rise(2950)}
+            >
+              See the ledger
+            </button>
+          )}
           <button
             type="button"
             onClick={() => { setIntroPlayed(true); setIsMinimized(true); }}

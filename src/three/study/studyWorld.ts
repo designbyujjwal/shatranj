@@ -28,7 +28,7 @@ const FONTS_HREF = 'https://fonts.googleapis.com/css2?family=Cinzel:wght@500;600
 
 export type StudyOrder = 'reset' | 'howto' | 'signout' | 'enlist';
 /** The match as it stands, written into the profile chapter when it is opened from the game. */
-export interface StudyProfileState { name: string; side: 'w' | 'b'; control: 'voice' | 'gesture' | 'mouse'; format: 'vs-bot' | 'two-player' | 'online'; difficulty: string | null; moves: number; }
+export interface StudyProfileState { name: string; side: 'w' | 'b'; control: 'voice' | 'gesture' | 'mouse'; format: 'vs-bot' | 'two-player' | 'online'; difficulty: string | null; moves: number; atRank?: boolean; }   // atRank: open straight at the standings (after a rated game)
 export interface StudySelection { control: 'voice' | 'gesture' | 'mouse'; side: 'w' | 'b'; format: 'vs-bot' | 'two-player' | 'online'; difficulty: 'easy' | 'medium' | 'hard' | null; roomId: string; name: string; stake?: 'rated' | 'friendly' | null; }
 export interface StudyOptions {
   renderer: THREE.WebGLRenderer; scene: THREE.Scene; camera: THREE.PerspectiveCamera;
@@ -1067,7 +1067,7 @@ export function createStudyWorld(opts: StudyOptions) {
         rule(c, y + 70, .25);
       });
       c.textAlign = 'center'; c.fillStyle = INKC.body; c.font = 'italic 500 37px "EB Garamond", serif';
-      wrapCentered(c, 'Turn the page to choose your control style and set the match.', W / 2, 1760, 940, 50);
+      wrapCentered(c, profile.on ? 'Close the book to return to the board.' : 'Turn the page to choose your control style and set the match.', W / 2, 1760, 940, 50);
     });
   }
 
@@ -1976,7 +1976,7 @@ export function createStudyWorld(opts: StudyOptions) {
       },
     },
     {   // a signed-in player's rank and the standings
-      title: 'Your place in the ledger', cta: 'TURN THE PAGE  ›',
+      title: 'Your place in the ledger', cta: () => profile.on ? 'BACK TO THE BOARD  ›' : 'TURN THE PAGE  ›',
       draw: { left: () => drawRankLeft(), right: () => drawRankRight() },
       regions: () => ({ left: [], right: [] }),
       missing: () => null,
@@ -2004,7 +2004,8 @@ export function createStudyWorld(opts: StudyOptions) {
     if (mode !== 'game' || bookOpen || bookBusy || profile.on) return false;
     Object.assign(profile, { on: true, name: st.name, moves: st.moves, saved: { ...sel }, after: null });
     Object.assign(sel, { control: st.control, side: st.side, format: st.format, difficulty: st.difficulty, copied: false, stake: st.format === 'online' ? (sel.stake || 'friendly') : sel.stake });
-    order = [0, 1, 2]; spreadIdx = 2;
+    if (st.atRank && acct.profile) { order = [RANK]; spreadIdx = RANK; loadAccount(); }   // the rating just moved: read it again, and the standings with it
+    else { order = [0, 1, 2]; spreadIdx = 2; }
     for (const s of [0, 1, 2]) for (const side of ['left', 'right']) if (spreadTex[s][side]) pageTexture(s, side, true);   // rewritten for the match as it stands
     enterBook();
     return true;
@@ -2014,6 +2015,7 @@ export function createStudyWorld(opts: StudyOptions) {
     Object.assign(sel, profile.saved); profile.on = false; profile.saved = null; profile.after = null;
     order = baseOrder(); spreadIdx = 0;
     for (const side of ['left', 'right']) if (spreadTex[1][side]) pageTexture(1, side, true);
+    if (spreadTex[RANK].right) pageTexture(RANK, 'right', true);   // its closing line goes back to the usual one
     profileHooks.closed?.(after);
   }
   function bookBackClick() { if (spreadIdx === EDIT) { leaveEdit(); return; } if (bookOpen && order.indexOf(spreadIdx) > 0) turnPage(-1); else closeBook(profile.on ? 'game' : 'landing'); }
@@ -2207,7 +2209,7 @@ export function createStudyWorld(opts: StudyOptions) {
     if (a === 'privacy') { window.open(import.meta.env.BASE_URL + 'privacy.html', '_blank', 'noopener'); return; }
     if (a === 'forgot') { Object.assign(ledger, { sub: 'forgot', status: '' }); pageTexture(LEDGER, 'right', true); updateCta(); return; }
     if (a === 'unforgot') { Object.assign(ledger, { sub: null, status: '' }); pageTexture(LEDGER, 'right', true); updateCta(); return; }
-    if (a.startsWith('seal:')) ledgerRun(async () => { await signInWithProvider(a.slice(5)); ledgerSay('Opening ' + (a.endsWith('google') ? 'Google' : 'Facebook') + '…', true); });   // the page leaves for the provider and comes back signed in
+    if (a.startsWith('seal:')) ledgerRun(async () => { try { sessionStorage.setItem('shatranj_entry', sel.entry === 'signup' ? 'signup' : 'signin'); } catch { /* private mode */ } await signInWithProvider(a.slice(5)); ledgerSay('Opening ' + (a.endsWith('google') ? 'Google' : 'Facebook') + '…', true); });   // the page leaves for the provider and comes back signed in
   }
   function ledgerSubmit() {
     if (ledger.busy || turning) return;
@@ -2326,11 +2328,12 @@ export function createStudyWorld(opts: StudyOptions) {
   }
   // Back from Google or Facebook (or a failed attempt): open the book on the right page instead of leaving the player on the landing
   async function resumeAfterProvider() {
-    let via = null; try { via = sessionStorage.getItem('shatranj_oauth'); sessionStorage.removeItem('shatranj_oauth'); } catch { /* private mode */ }
+    let via = null, entry = 'signin';   // reopen on Enlist or Return, whichever the player chose before leaving
+    try { via = sessionStorage.getItem('shatranj_oauth'); sessionStorage.removeItem('shatranj_oauth'); if (sessionStorage.getItem('shatranj_entry') === 'signup') entry = 'signup'; sessionStorage.removeItem('shatranj_entry'); } catch { /* private mode */ }
     if (!via && !RETURN_ERROR) return;
     if (opts.startInGame || mode !== 'landing') return;   // came back mid-game: the pop-up there handles it
     // The book is already open at the ledger, as it was left; the account is read while it waits
-    Object.assign(sel, { entry: 'signin' }); Object.assign(ledger, { sub: null, status: 'One moment…', statusOk: true, busy: true });
+    Object.assign(sel, { entry }); Object.assign(ledger, { sub: null, status: 'One moment…', statusOk: true, busy: true });
     order = [LEDGER, RANK, 0, 1]; spreadIdx = LEDGER;
     for (const side of ['left', 'right']) if (spreadTex[LEDGER][side]) pageTexture(LEDGER, side, true);
     await enterBook(true);
@@ -2431,6 +2434,7 @@ export function createStudyWorld(opts: StudyOptions) {
       if (confirmBtn.disabled) return;
       if (spreadIdx === LEDGER) { ledgerSubmit(); return; }
       if (spreadIdx === EDIT) { editSubmit(); return; }
+      if (profile.on && spreadIdx === RANK) { closeBook('game'); return; }   // only looking at the standings: nothing to apply
       if (!isLast()) { turnPage(1); return; }
       (profile.on ? opts.onProfileApply : opts.onConfirm)?.({ ...sel, roomId: ROOM_ID, name: playerName() });   // inside the click, so the browser allows the mic or camera to start
       closeBook('game');

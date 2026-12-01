@@ -23,11 +23,12 @@ import { lostPieces } from './utils/captured';
 import { FullscreenButton } from './components/FullscreenButton';
 import { IntroSplash } from './components/IntroSplash';
 import { AccountModal } from './components/AccountModal';
-import { useAccount, isStandInUsername, signOut as accountSignOut } from './services/account';
+import { useAccount, isStandInUsername, signOut as accountSignOut, fetchLedgerPlace } from './services/account';
 import { track } from './services/analytics';
 
 // "game/vs-bot/voice", "game/online-rated/gesture" and so on, for the anonymous counter
 const controlName = (m: ControlMode) => (m === 'virtual' ? 'gesture' : m);
+const ordinal = (n: number) => n + (n % 100 >= 11 && n % 100 <= 13 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] || 'th');   // 1st, 2nd, 3rd, 11th, 22nd
 import { SpatialPointer } from './components/SpatialPointer';
 import { PromotionModal } from './components/PromotionModal';
 import { GameOverModal } from './components/GameOverModal';
@@ -208,8 +209,16 @@ export default function App() {
   // Rated duels: what the server says about this game, and how my rating moved when it ended
   const [ratedStatus, setRatedStatus] = useState<{ wanted: boolean; live: boolean; reason: string } | null>(null);
   const [ratingChange, setRatingChange] = useState<{ delta: number; after: number; counted: boolean } | null>(null);
+  const [ledgerPlace, setLedgerPlace] = useState<{ rank: number; total: number } | null>(null);   // where that left me in the standings
   const [ratedNotice, setRatedNotice] = useState('');
-  useEffect(() => { if (!gameOver) setRatingChange(null); }, [gameOver]);   // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (!gameOver) setRatingChange(null); }, [gameOver]);
+  useEffect(() => {
+    setLedgerPlace(null);
+    if (!ratingChange) return;
+    let alive = true;
+    fetchLedgerPlace(ratingChange.after).then((p) => { if (alive) setLedgerPlace(p); }).catch(() => {});
+    return () => { alive = false; };
+  }, [ratingChange]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   // Player accounts (Supabase): a signed-in player keeps their name on every device
   const account = useAccount();
@@ -1466,7 +1475,7 @@ export default function App() {
   handleStudyCompleteRef.current = handleStudyComplete;
 
   // Profile button: open the book at the profile chapter, written for the match as it stands
-  const handleOpenProfileBook = (): boolean => {
+  const handleOpenProfileBook = (atRank = false): boolean => {
     const opened = !!sceneManagerRef.current?.openStudyProfile({
       name: playerProfile.name,
       side: playerProfile.side,
@@ -1474,6 +1483,7 @@ export default function App() {
       format: gameMode,
       difficulty: botDifficulty,
       moves: moves.length,
+      atRank,
     });
     if (opened) setProfileBookOpen(true);
     return opened;
@@ -1799,7 +1809,7 @@ export default function App() {
           setShowOnboarding(true);
         }}
         onSignOut={handleSignOut}
-        onOpenProfile={handleOpenProfileBook}
+        onOpenProfile={() => handleOpenProfileBook()}
         profileLabel={account.profile?.username}
         ratedLive={gameMode === 'online' && !!ratedStatus?.live}
       />
@@ -1914,15 +1924,19 @@ export default function App() {
 
       {/* Game Over Celebration Modal */}
       {gameOver && (
+        <div style={profileBookOpen ? { visibility: 'hidden' } : undefined}>   {/* kept mounted (and its intro not replayed) while the standings are open */}
         <GameOverModal
           winner={gameOver.winner}
           reason={gameOver.reason}
           ratingLine={ratingChange ? (ratingChange.counted
             ? `Rating ${ratingChange.after - ratingChange.delta} → ${ratingChange.after} (${ratingChange.delta >= 0 ? '+' : ''}${ratingChange.delta})`
             : 'Rated game saved · no rating change (3 a day with the same rival)') : undefined}
+          placeLine={ratingChange && ledgerPlace ? `${ordinal(ledgerPlace.rank)} of ${ledgerPlace.total} in the ledger` : undefined}
+          onSeeLedger={ratingChange && account.profile ? () => handleOpenProfileBook(true) : undefined}
           onRestart={handleResetGame}
           onClose={() => setGameOver(null)}
         />
+        </div>
       )}
 
       {/* How to Play & Rules Guide */}

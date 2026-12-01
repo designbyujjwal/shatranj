@@ -59,6 +59,7 @@ const readCourierInvite = () => {
     hostSide: ((params.get('hostSide') as PieceColor) || 'w') as PieceColor | null,
     hostMode: (params.get('mode') as ControlMode) || 'virtual',
     hostName: params.get('host') || 'Rival Commander',
+    rated: params.get('rated') === '1',   // a rated duel: the invited player must hold an account
   };
 };
 
@@ -1968,6 +1969,9 @@ export default function App() {
       <CourierInviteScreen
         isOpen={showCourierInvite}
         inviteData={courierInviteData}
+        rated={!!inviteOnLoad?.rated && courierInviteData?.roomCode === inviteOnLoad?.roomCode}
+        account={account.ready ? { signedIn: !!account.session, username: account.profile?.username, displayName: account.profile?.display_name, rating: account.profile?.rating } : null}
+        onOpenAccount={openAccount}
         onEnterBattle={handleCourierEnterBattle}
         onCancel={() => {
           setShowCourierInvite(false);

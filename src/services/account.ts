@@ -27,7 +27,11 @@ export interface PlayerProfile {
 export const USERNAME_RULE = /^[A-Za-z0-9_]{3,20}$/;
 
 // Where links in our emails send the player back to: this very page, without any invite or hash
-const returnUrl = () => window.location.origin + window.location.pathname;
+const returnUrl = () => {
+  const q = new URLSearchParams(window.location.search);
+  const keep = q.get('room') ? '?' + q.toString() : '';   // a courier invite survives the trip to sign up or sign in
+  return window.location.origin + window.location.pathname + keep;
+};
 
 // Supabase's English errors, retold in the voice of the game
 export function friendlyError(err: unknown): string {

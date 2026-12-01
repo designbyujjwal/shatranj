@@ -443,6 +443,30 @@ button.hud-paper:active { transform: scale(.96); }
 /* Under the page: the book's gold cartouche */
 .folio-cta { --col: min(340px, 86vw); display: flex; flex-direction: column; align-items: center; }
 .folio-cta .join { margin-top: 0; }
+/* Rated invite: the ways into the ledger, set like the book's seals */
+.invite-ledger { display: flex; flex-direction: column; gap: .5em; margin-top: .7em; }
+.invite-seal { width: 100%; padding: .6em 1em; border-radius: 6px; border: 2px solid #b4893a; background: #24120a; color: #f3e3bf; cursor: pointer;
+  font: 600 .72em 'Cinzel', serif; letter-spacing: .16em; text-transform: uppercase; }
+.invite-seal:hover { background: #3a1d0f; }
+.invite-ledger-row { display: flex; justify-content: center; gap: .6em; align-items: baseline; color: var(--folio-body); }
+.invite-link { background: none; border: 0; padding: .2em 0; cursor: pointer; font: italic 600 1em 'EB Garamond', serif; color: var(--folio-crimson); text-decoration: underline; text-underline-offset: 3px; }
+.invite-error { border-bottom: 0; color: var(--folio-crimson); }
+/* The invitation and the enlistment sheet share one place; the sheet is pulled from beneath and laid on top */
+.courier-stack { display: grid; width: 100%; }
+.courier-sheet { grid-area: 1 / 1; position: relative; z-index: 1; transition: transform .6s cubic-bezier(.2, .7, .2, 1), filter .6s; }
+.courier-sheet.is-under { transform: translateY(-2.5%) scale(.965); filter: brightness(.72) saturate(.85); pointer-events: none; }
+.courier-sheet-email { z-index: 2; align-self: start; animation: sheetFromBeneath 1.05s cubic-bezier(.3, .6, .2, 1) both; }
+@keyframes sheetFromBeneath {
+  0% { transform: translateY(4%) scale(.94); z-index: 0; filter: brightness(.7); }
+  45% { transform: translateY(58%) rotate(-1.2deg) scale(.97); z-index: 0; filter: brightness(.85); }
+  46% { z-index: 2; }
+  100% { transform: none; z-index: 2; filter: none; }
+}
+@media (prefers-reduced-motion: reduce) { .courier-sheet-email { animation: none; } .courier-sheet { transition: none; } }
+.folio-gap { margin-top: 1.1em; }
+.folio-label-row { display: flex; justify-content: space-between; align-items: baseline; }
+.folio-label-row i { font: italic 500 1.05em 'EB Garamond', serif; letter-spacing: 0; text-transform: none; }
+.folio-label-row i.is-ok { color: #2f5a1e; } .folio-label-row i.is-bad { color: var(--folio-crimson); }
 /* The book's back button */
 .folio-back { display: inline-flex; align-items: center; gap: 6px; padding: 8px 14px; border: 1px solid rgba(201, 154, 75, .3); border-radius: 6px; background: rgba(10, 8, 6, .55);
   font: 600 11px 'Cinzel', serif; letter-spacing: .16em; color: #e9dcc0; white-space: nowrap; cursor: pointer; transition: border-color .2s; }

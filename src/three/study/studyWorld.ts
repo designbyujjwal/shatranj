@@ -2037,7 +2037,7 @@ export function createStudyWorld(opts: StudyOptions) {
   function select(r) {
     if (!bookOpen || turning) return;
     if (r.action === 'copy') {
-      const url = `${location.origin}${location.pathname}?room=${ROOM_ID}&hostSide=${sel.side || 'w'}&mode=${sel.control === 'gesture' ? 'virtual' : 'voice'}&host=${encodeURIComponent(playerName())}`;
+      const url = `${location.origin}${location.pathname}?room=${ROOM_ID}&hostSide=${sel.side || 'w'}&mode=${sel.control === 'gesture' ? 'virtual' : 'voice'}&host=${encodeURIComponent(playerName())}${sel.stake === 'rated' ? '&rated=1' : ''}`;
       navigator.clipboard?.writeText(url).catch(() => {});
       sel.copied = true; pageTexture(spreadIdx, 'right', true); bookHint.textContent = 'Courier link copied';
       const s = spreadIdx; setTimeout(() => { sel.copied = false; pageTexture(s, 'right', true); }, 2500);

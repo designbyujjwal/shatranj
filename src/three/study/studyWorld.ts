@@ -1861,7 +1861,10 @@ export function createStudyWorld(opts: StudyOptions) {
   async function doEnterBook(instant) {
     if (bookOpen) return; bookBusy = true;
     applySpread(spreadIdx);
+    const land = instant ? document.getElementById('landing') : null;
+    if (land) land.style.transition = 'none';   // gone at once, so it never shows through the lifting veil
     setMode('book');
+    if (land) { void land.offsetWidth; land.style.transition = ''; }
     setRes(true);   // full resolution from the first frame of the move, so nothing stalls when the book lands open
     if (instant) {   // back from Google or Facebook: the book is still lying open where it was left
       tween = null; const v = viewFor('book'); camPos.copy(v.pos); camTarget.copy(v.target); focusM = v.focus;
@@ -2328,6 +2331,7 @@ export function createStudyWorld(opts: StudyOptions) {
     order = [LEDGER, RANK, 0, 1]; spreadIdx = LEDGER;
     for (const side of ['left', 'right']) if (spreadTex[LEDGER][side]) pageTexture(LEDGER, side, true);
     await enterBook(true);
+    const opened = performance.now();
     await loadAccount();
     ledger.busy = false;
     let welcome = false;
@@ -2343,7 +2347,7 @@ export function createStudyWorld(opts: StudyOptions) {
     }
     bookHint.textContent = ledger.status;
     pageTexture(LEDGER, 'right', true); applySpread(LEDGER);
-    if (welcome) { await animate(.9, () => {}); leaveLedger(); }
+    if (welcome) { await animate(Math.max(.9, 2.8 - (performance.now() - opened) / 1000), () => {}); leaveLedger(); }   // the ledger rests a moment once the veil has lifted
   }
   const authSub = supabase.auth.onAuthStateChange((event) => {
     if (event === 'SIGNED_IN' || event === 'SIGNED_OUT' || event === 'USER_UPDATED' || event === 'INITIAL_SESSION') setTimeout(() => { if (!disposed) loadAccount(); }, 0);

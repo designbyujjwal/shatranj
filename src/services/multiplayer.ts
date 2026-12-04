@@ -37,6 +37,7 @@ export interface MultiplayerCallbacks {
   onRemoteStream?: (stream: MediaStream | null) => void;
   onLocalStream?: (stream: MediaStream | null) => void;
   onOpponentMediaState?: (data: { side: 'w' | 'b'; micMuted?: boolean; videoOff?: boolean }) => void;
+  onOpponentLesson?: (inLesson: boolean) => void;   // the rival is learning the hand controls before the first move
   onOpponentClock?: (data: { enabled: boolean; minutes: number; times: { w: number; b: number } | null; restart: boolean }) => void;
   onRatedStatus?: (data: { wanted: boolean; live: boolean; reason: string }) => void;
   onRatingUpdate?: (data: { counted: boolean; w: { before: number; after: number; delta: number }; b: { before: number; after: number; delta: number } }) => void;
@@ -76,6 +77,14 @@ class MultiplayerService {
   private callbacks: MultiplayerCallbacks = {};
   private wantRated = false;   // the host's choice in the book: a rated duel (only counts if both are signed in)
   public setRated(on: boolean) { this.wantRated = on; }
+  // In the hand lesson: sent with the join (the lesson can start before the room is reached) and whenever it changes
+  private inLesson = false;
+  public setInLesson(on: boolean) {
+    this.inLesson = on;
+    if (this.ws?.readyState === WebSocket.OPEN && this.currentRoomId) {
+      this.ws.send(JSON.stringify({ type: 'lesson_state', roomId: this.currentRoomId, inLesson: on }));
+    }
+  }
   public isRated() { return this.wantRated; }
 
   // Heartbeat & Auto-reconnect
@@ -300,6 +309,7 @@ class MultiplayerService {
               preferredSide: this.mySide || params.preferredSide,
               controlMode: params.controlMode,
               rated: this.wantRated,
+              inLesson: this.inLesson,
               accessToken: data.session?.access_token,
             })
           );
@@ -529,6 +539,7 @@ class MultiplayerService {
       case 'room_joined': {
         this.mySide = msg.side;
         this.callbacks.onRoomJoined?.(msg);
+        this.callbacks.onOpponentLesson?.(!!msg.opponent?.inLesson);
 
         // Ensure local media is ready before setting up peer connection
         await Promise.race([
@@ -544,6 +555,7 @@ class MultiplayerService {
 
       case 'player_joined': {
         this.callbacks.onPlayerJoined?.(msg.opponent, msg.status);
+        this.callbacks.onOpponentLesson?.(!!msg.opponent?.inLesson);
 
         // Opponent just joined our room: ensure local media and prepare peer connection
         await Promise.race([
@@ -683,6 +695,11 @@ class MultiplayerService {
             this.pendingIceCandidates.push(msg.data);
           }
         }
+        break;
+      }
+
+      case 'opponent_lesson_state': {
+        this.callbacks.onOpponentLesson?.(!!msg.inLesson);
         break;
       }
 

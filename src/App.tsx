@@ -32,6 +32,7 @@ const ordinal = (n: number) => n + (n % 100 >= 11 && n % 100 <= 13 ? 'th' : ['th
 import { SpatialPointer } from './components/SpatialPointer';
 import { PromotionModal } from './components/PromotionModal';
 import { GameOverModal } from './components/GameOverModal';
+import { ControlLesson, type LessonKind, type LessonStep } from './components/ControlLesson';
 import { ChessClockPair, ClockSettingsButton } from './components/ChessClock';
 import { useChessClock, CLOCK_MINUTE_CHOICES } from './utils/useChessClock';
 import { HowToPlayModal } from './components/HowToPlayModal';
@@ -148,6 +149,12 @@ export default function App() {
   // Ambient music: very low under the landing page, the book and the invite; silent on the board
   // The profile button opens the book on the desk; the board HUD steps aside while it is read
   const [profileBookOpen, setProfileBookOpen] = useState(false);
+  // First game by hand: a short lesson on a practice board holding one pawn, before the real game begins
+  const [lessonStep, setLessonStep] = useState<LessonStep | null>(null);
+  const [lessonKind, setLessonKind] = useState<LessonKind>('hand');
+  const tutorialChessRef = useRef<Chess | null>(null);
+  // Online: the rival is still in their own hand lesson (they see the lesson; this side sees a note)
+  const [rivalInLesson, setRivalInLesson] = useState(false);
   const boardUiHidden = showOnboarding || profileBookOpen;
   // Music is silent only while a game is being played: the profile book read over the board brings it back
   const isInBoardScene = !showOnboarding && !showControlModeModal && !showMatchSetupModal && !showCourierInvite && !profileBookOpen;
@@ -293,6 +300,14 @@ export default function App() {
 
   // Keep handlePlayerMove & hover callback refs synchronized across renders
   const handlePlayerMoveRef = useRef<(from: Square, to: Square) => boolean>(() => false);
+  // A piece set down on the board: the hand lesson's practice pawn (any legal square finishes the lesson), else a game move
+  const handleBoardDrop = (from: Square, to: Square): boolean => {
+    const lesson = tutorialChessRef.current;
+    if (!lesson) return handlePlayerMoveRef.current(from, to);
+    try { lesson.move({ from, to }); } catch { return false; }
+    setLessonStep('done');
+    return true;
+  };
   const handleStudyCompleteRef = useRef<(sel: StudySelection) => void>(() => {});
   const handleProfileApplyRef = useRef<(sel: StudySelection) => void>(() => {});
   const handleProfileClosedRef = useRef<(order: StudyOrder | null) => void>(() => {});
@@ -321,9 +336,7 @@ export default function App() {
       manager.setCameraPreset(cameraPreset);
     }
 
-    manager.setOnPieceDropped((from: Square, to: Square) => {
-      return handlePlayerMoveRef.current(from, to);
-    });
+    manager.setOnPieceDropped(handleBoardDrop);
 
     manager.setOnHoverChange((hover) => {
       if (hover) {
@@ -395,11 +408,11 @@ export default function App() {
               trackingState.cursorPosition2D.x,
               trackingState.cursorPosition2D.y,
               trackingState.isPinching,
-              chessRef.current
+              tutorialChessRef.current ?? chessRef.current
             );
           } else {
             // Fallback to mouse pointer if hand is not in view
-            scene.handleMouseFallback(chessRef.current);
+            scene.handleMouseFallback(tutorialChessRef.current ?? chessRef.current);
           }
         }
       }
@@ -515,6 +528,7 @@ export default function App() {
         soundEffects.playMoveSound();
       },
       onPlayerLeft: () => {
+        setRivalInLesson(false);
         setMultiplayerState((prev) => ({
           ...prev,
           opponent: prev.opponent ? { ...prev.opponent, connected: false } : null,
@@ -690,6 +704,7 @@ export default function App() {
       onLocalStream: (stream) => {
         setLocalStream(stream);
       },
+      onOpponentLesson: (inLesson) => setRivalInLesson(inLesson),
       onOpponentMediaState: (data) => {
         setMultiplayerState((prev) => ({
           ...prev,
@@ -755,6 +770,7 @@ export default function App() {
     }
 
     // If hand tracking mode ('virtual'), initialize camera for spatial gesture control
+    startLesson(preferredSide === 'b' ? 'b' : 'w', effectiveMode);
     if (effectiveMode === 'virtual') {
       setIsCameraActive(true);
       if (videoRef.current) {
@@ -1009,9 +1025,7 @@ export default function App() {
   useEffect(() => {
     handlePlayerMoveRef.current = handlePlayerMove;
     if (sceneManagerRef.current) {
-      sceneManagerRef.current.setOnPieceDropped((from: Square, to: Square) => {
-        return handlePlayerMoveRef.current(from, to);
-      });
+      sceneManagerRef.current.setOnPieceDropped(handleBoardDrop);
     }
   }, [handlePlayerMove]);
 
@@ -1028,7 +1042,8 @@ export default function App() {
       showOnboarding ||
       profileBookOpen ||
       showControlModeModal ||
-      showMatchSetupModal
+      showMatchSetupModal ||
+      lessonStep
     )
       return;
 
@@ -1084,7 +1099,47 @@ export default function App() {
     profileBookOpen,
     showControlModeModal,
     showMatchSetupModal,
+    lessonStep,
   ]);
+
+  // The hand lesson moves on as the player does each thing; a slip (the pawn dropped off the lit squares) steps it back
+  useEffect(() => {
+    if (!lessonStep || lessonStep === 'done' || lessonKind !== 'hand') return;
+    if (trackingState.error && !trackingState.isEnabled && !trackingState.isLoading) { endLesson(false); return; }   // no camera: straight to the game, and the lesson waits for next time
+    const lesson = tutorialChessRef.current;
+    if (!lesson) return;
+    const pawnSquare = lesson.turn() === 'b' ? 'e7' : 'e2';
+    let next: LessonStep;
+    if (sceneManagerRef.current?.isPieceLifted()) next = hoverInfo?.isLegal ? 'release' : 'move';
+    else if (!trackingState.isHandDetected) next = 'hand';
+    else next = hoverInfo?.square === pawnSquare ? 'pinch' : 'hover';
+    if (next !== lessonStep) setLessonStep(next);
+  }, [lessonStep, lessonKind, trackingState, hoverInfo]);   // eslint-disable-line react-hooks/exhaustive-deps
+
+  // The voice lesson moves on once the microphone is open (or waiting for Space). A microphone that stays off
+  // (blocked, missing, or no speech in this browser) sends the player straight to the game; the lesson waits for next time.
+  const [holdToTalk, setHoldToTalk] = useState(() => voiceControl.getHoldToTalk());
+  useEffect(() => {
+    if (lessonKind !== 'voice' || (lessonStep !== 'listen' && lessonStep !== 'say')) return;
+    if (!voiceControl.getIsSupported()) { endLesson(false); return; }
+    let offTimer: ReturnType<typeof setTimeout> | null = null;
+    const onTalk = (talk: 'off' | 'idle' | 'starting' | 'live') => {
+      setHoldToTalk(voiceControl.getHoldToTalk());
+      if (talk === 'off') { if (!offTimer) offTimer = setTimeout(() => endLesson(false), 5000); return; }
+      if (offTimer) { clearTimeout(offTimer); offTimer = null; }
+      if (talk === 'live' || talk === 'idle') setLessonStep((s) => (s === 'listen' ? 'say' : s));
+    };
+    onTalk(voiceControl.getTalkState());
+    const unsub = voiceControl.onTalkStateChange(onTalk);
+    return () => { unsub(); if (offTimer) clearTimeout(offTimer); };
+  }, [lessonKind, lessonStep]);   // eslint-disable-line react-hooks/exhaustive-deps
+
+  // A short pause on "You are ready", then the real board
+  useEffect(() => {
+    if (lessonStep !== 'done') return;
+    const timer = setTimeout(() => endLesson(true), lessonKind === 'voice' ? 6500 : 2200);   // voice: room for the herald's closing words
+    return () => clearTimeout(timer);
+  }, [lessonStep]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   // A promotion asked for by voice: the pawn glides to the last rank as its chosen piece, then the move is played
   // (after 1.5 s at the latest, if the animation never finishes)
@@ -1120,6 +1175,35 @@ export default function App() {
   };
 
   // Reset Game
+  // A first game by hand or by voice opens with a short lesson, once per browser for each, on a board holding only the
+  // player's e-pawn (online too: the rival's moves wait behind it). The mouse needs none.
+  const lessonKey = (kind: LessonKind) => (kind === 'voice' ? 'shatranj_voice_lesson_done' : 'shatranj_hand_lesson_done');
+  const lessonKindRef = useRef<LessonKind>('hand');
+  const startLesson = (side: PieceColor, mode: ControlMode) => {
+    if (mode === 'mouse') return;
+    const kind: LessonKind = mode === 'voice' ? 'voice' : 'hand';
+    try { if (localStorage.getItem(lessonKey(kind))) return; } catch { /* storage blocked: show it */ }
+    lessonKindRef.current = kind;
+    setLessonKind(kind);
+    const lesson = new Chess();
+    lesson.load(side === 'b' ? '8/4p3/8/8/8/8/8/8 b - - 0 1' : '8/8/8/8/8/8/4P3/8 w - - 0 1', { skipValidation: true });
+    tutorialChessRef.current = lesson;
+    multiplayer.setInLesson(true);   // online, the rival is told; offline nothing is connected
+    if (sceneManagerRef.current) sceneManagerRef.current.practiceChess = lesson;
+    sceneManagerRef.current?.syncWithChess(lesson, false);
+    setLessonStep(kind === 'voice' ? 'listen' : 'hand');
+  };
+  // Back to the real game's board; a finished or skipped lesson is not shown again
+  const endLesson = (remember: boolean) => {
+    if (remember) { try { localStorage.setItem(lessonKey(lessonKindRef.current), '1'); } catch { /* not kept */ } }
+    tutorialChessRef.current = null;
+    multiplayer.setInLesson(false);
+    setLessonStep(null);
+    if (sceneManagerRef.current) sceneManagerRef.current.practiceChess = null;
+    sceneManagerRef.current?.cancelOngoingAnimations();
+    sceneManagerRef.current?.syncWithChess(chessRef.current, false);
+  };
+
   const handleResetGame = () => {
     if (gameMode === 'online') {
       multiplayer.requestRematch();
@@ -1164,6 +1248,7 @@ export default function App() {
   const voiceMoveInFlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const getLegalMoves = useCallback(() => {
     if (voiceMoveInFlightRef.current) return null;
+    if (tutorialChessRef.current) return tutorialChessRef.current.moves({ verbose: true });   // the lesson's pawn
     if (gameOver || clockRef.current.timeUpRef.current || (gameMode === 'vs-bot' && chessRef.current.turn() !== playerProfile.side)) {
       return null;
     }
@@ -1178,6 +1263,14 @@ export default function App() {
     voiceControl.setInCheckProvider(() => chessRef.current.inCheck());
     voiceControl.setCallbacks({
       onMove: (from: Square, to: Square, san: string, description?: string) => {
+        const lesson = tutorialChessRef.current;
+        if (lesson) {   // the voice lesson's move: the pawn glides there, the herald has already read it back
+          try { lesson.move({ from, to }); } catch { return; }
+          soundEffects.playMoveSound();
+          sceneManagerRef.current?.animateAutonomousMove(from, to, undefined, () => sceneManagerRef.current?.syncWithChess(lesson), true);
+          setLessonStep('done');
+          return;
+        }
         const chess = chessRef.current;
         if (gameOver) {
           setVoiceState((prev) => ({
@@ -1446,6 +1539,7 @@ export default function App() {
     } else {
       handleResetGame();
       if (config.gameMode !== 'online') track(`game/${config.gameMode}/${controlName(chosenMode)}`);
+      startLesson(config.gameMode === 'two-player' ? 'w' : config.side, chosenMode);
     }
 
     setTimeout(() => {
@@ -1846,6 +1940,27 @@ export default function App() {
           hoverInfo={hoverInfo}
           isPieceGrabbed={trackingState.isPinching}
         />
+      )}
+
+      {lessonStep && !boardUiHidden && (
+        <ControlLesson
+          kind={lessonKind}
+          step={lessonStep}
+          square={tutorialChessRef.current?.turn() === 'b' ? 'E5' : 'E4'}
+          holdToTalk={holdToTalk}
+          onSkip={() => endLesson(true)}
+        />
+      )}
+
+      {gameMode === 'online' && rivalInLesson && !lessonStep && !boardUiHidden && (
+        <div className="fixed top-5 left-1/2 -translate-x-1/2 z-50 select-none pointer-events-none" role="status" aria-live="polite">
+          <div className="hud-paper rounded-xl px-6 py-3 w-[min(30rem,calc(100vw-2rem))] text-center">
+            <div className="font-cinzel font-bold text-base text-[#3a1d08]">Your rival is on the way</div>
+            <p className="mt-1 font-cormorant italic text-base leading-snug text-[#5c3010]">
+              {multiplayerState.opponent?.name || 'Your rival'} is finishing a short lesson and will join the battle in a moment.
+            </p>
+          </div>
+        </div>
       )}
 
       {/* Player Vision & Camera PIP (Bottom-Left) in Codex Parchment Style */}

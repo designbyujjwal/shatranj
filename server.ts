@@ -42,6 +42,7 @@ interface PlayerConnection {
   cameraReady: boolean;
   micMuted: boolean;
   videoOff: boolean;
+  inLesson?: boolean;   // learning the hand controls on a practice board before the first move
 }
 
 interface RoomState {
@@ -305,6 +306,7 @@ async function startServer() {
               cameraReady: false,
               micMuted: false,
               videoOff: false,
+              inLesson: !!msg.inLesson,
             };
           } else if (assignedSide === 'b') {
             room.black = {
@@ -315,6 +317,7 @@ async function startServer() {
               cameraReady: false,
               micMuted: false,
               videoOff: false,
+              inLesson: !!msg.inLesson,
             };
           } else {
             room.spectators.set(clientId, { id: clientId, name: playerName, ws });
@@ -364,6 +367,7 @@ async function startServer() {
                     connected: true,
                     micMuted: opponent.micMuted,
                     videoOff: opponent.videoOff,
+                    inLesson: !!opponent.inLesson,
                   }
                 : null,
             })
@@ -381,6 +385,7 @@ async function startServer() {
                   connected: true,
                   micMuted: false,
                   videoOff: false,
+                  inLesson: !!msg.inLesson,
                 },
                 status: room.status,
               })
@@ -661,6 +666,17 @@ async function startServer() {
                 videoOff,
               })
             );
+          }
+          return;
+        }
+
+        // The player started or finished the hand lesson: the rival is told they are on their way
+        if (type === 'lesson_state') {
+          const me = clientSide === 'w' ? room.white : clientSide === 'b' ? room.black : undefined;
+          if (me) me.inLesson = !!msg.inLesson;
+          const opponent = clientSide === 'w' ? room.black : room.white;
+          if (opponent && opponent.ws.readyState === WebSocket.OPEN) {
+            opponent.ws.send(JSON.stringify({ type: 'opponent_lesson_state', inLesson: !!msg.inLesson }));
           }
           return;
         }

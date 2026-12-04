@@ -407,6 +407,11 @@ class VoiceControlService {
     this.triggerFeedback(question, 'question', true);
   }
 
+  /** Spoken (and shown) in the herald's voice, so the microphone knows the words as its own and never takes them as a move. */
+  public say(message: string) {
+    this.triggerFeedback(message, 'info', true);
+  }
+
   /** A pawn reached the last rank: the player picks its new piece (by voice here, or on the picker). */
   public askPromotion(onAnswer: (piece: 'q' | 'r' | 'b' | 'n') => void) {
     this.promotionAsk = onAnswer;

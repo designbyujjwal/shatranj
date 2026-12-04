@@ -870,6 +870,7 @@ export class ChessSceneManager {
    * reuses existing meshes, and restores any previously captured/undone pieces.
    */
   public syncWithChess(chess: Chess, preserveOngoingCaptures = true) {
+    if (this.practiceChess && chess !== this.practiceChess) return;   // the lesson's board stays up; the game is drawn when it ends
     // 1. Cancel in-flight board animations (preserves ongoing capture flights if true)
     this.cancelOngoingAnimations(!preserveOngoingCaptures);
 
@@ -995,8 +996,9 @@ export class ChessSceneManager {
     }
 
     // 6. Synchronize 3D captured pieces on table flanks (left for black, right for white)
-    // Counted from the board, so a position reloaded online (which clears the history) keeps its fallen pieces
-    const lost = lostPieces(chess);
+    // Counted from the board, so a position reloaded online (which clears the history) keeps its fallen pieces.
+    // A practice board (the hand lesson's lone pawn) has nothing captured, so the trays stay empty.
+    const lost = this.practiceChess ? { b: [], w: [] } : lostPieces(chess);
     const capturedBlack = lost.b;
     const capturedWhite = lost.w;
     this.syncCapturedPieces(capturedBlack, capturedWhite);
@@ -1151,8 +1153,10 @@ export class ChessSceneManager {
     from: Square,
     to: Square,
     promotionPiece = 'q',
-    onComplete?: () => void
+    onComplete?: () => void,
+    practiceMove = false   // a move on the lesson's own board
   ) {
+    if (this.practiceChess && !practiceMove) { onComplete?.(); return; }   // a rival's move during the lesson: shown when the game's board returns
     // 1. Find the moving piece mesh
     let movingPiece: PieceMeshObject | null = null;
     for (const piece of this.pieceObjects.values()) {
@@ -2159,6 +2163,7 @@ export class ChessSceneManager {
   }
 
   public highlightLastMove(from: Square, to: Square) {
+    if (this.practiceChess) return;
     this.lastMoveHighlights.forEach((m) => this.scene.remove(m));
     this.lastMoveHighlights = [];
 
@@ -2806,6 +2811,12 @@ export class ChessSceneManager {
   public handleMouseFallback(chess: Chess) {
     this.handleSpatialPointer(this.mouseCoords.x, this.mouseCoords.y, this.isMouseDown, chess);
   }
+
+  /**
+   * Set while the board shows a practice position (the hand lesson) instead of the game. Its missing pieces are
+   * not captures, and the game's own updates (a rival's moves online) wait until it is cleared and the game synced.
+   */
+  public practiceChess: Chess | null = null;
 
   public isPieceLifted(): boolean {
     return this.grabbedPiece !== null;

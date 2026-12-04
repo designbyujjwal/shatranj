@@ -282,7 +282,9 @@ export class HandTrackingService {
       // 3. Initialize MediaPipe FilesetResolver & HandLandmarker if not already cached
       if (!this.handLandmarker) {
         const vision = await FilesetResolver.forVisionTasks(
-          'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@latest/wasm'
+          // Must match the @mediapipe/tasks-vision version in package.json: '@latest' broke when 1.3.0
+          // shipped, its engine no longer fitting the 1.2.0 code bundled into the game
+          'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.2.0/wasm'
         );
 
         try {

@@ -385,7 +385,9 @@ export default function App() {
     return () => {
       isMounted = false;
       unsub();
-      handTracker.stop();
+      // Only a camera that was on needs stopping; stopping on the way in would cancel the start the
+      // Enable button just began and open the webcam a second time
+      if (isCameraActive) handTracker.stop();
     };
   }, [isCameraActive]);
 

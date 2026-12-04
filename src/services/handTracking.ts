@@ -35,6 +35,10 @@ export class HandTrackingService {
   private animationFrameId: number | null = null;
   private isRunning: boolean = false;
   private callbacks: Set<HandTrackingCallback> = new Set();
+  // Turning the camera on often asks twice at once (the button, then the effect that watches it); both
+  // share one start-up so the webcam is opened once. stop() bumps the generation to cancel a start-up.
+  private starting: Promise<boolean> | null = null;
+  private generation = 0;
 
   // 1€ (One-Euro) Filters for adaptive jitter reduction and responsive dynamics
   private filterParams: OneEuroFilterParams = loadStoredParams();
@@ -179,8 +183,37 @@ export class HandTrackingService {
     return null;
   }
 
-  public async initialize(
+  public initialize(
     videoElement: HTMLVideoElement,
+    cameraDeviceId?: string,
+    existingStream?: MediaStream
+  ): Promise<boolean> {
+    if (this.starting) {
+      this.attachVideoElement(videoElement);
+      return this.starting;
+    }
+    if (this.isRunning && this.getVideoStream()?.active) {
+      this.attachVideoElement(videoElement);
+      return Promise.resolve(true);
+    }
+    const generation = this.generation;
+    const run = this.start(videoElement, generation, cameraDeviceId, existingStream).finally(() => {
+      if (this.starting === run) this.starting = null;
+    });
+    this.starting = run;
+    return run;
+  }
+
+  /** A start-up cancelled by stop() hands back to the one that replaced it, if any */
+  private superseded(generation: number, stream?: MediaStream): Promise<boolean> | null {
+    if (generation === this.generation) return null;
+    if (stream && this.getVideoStream() !== stream) stream.getTracks().forEach((t) => t.stop());
+    return this.starting ?? Promise.resolve(this.isRunning);
+  }
+
+  private async start(
+    videoElement: HTMLVideoElement,
+    generation: number,
     cameraDeviceId?: string,
     existingStream?: MediaStream
   ): Promise<boolean> {
@@ -232,13 +265,19 @@ export class HandTrackingService {
         stream = await navigator.mediaDevices.getUserMedia(constraints);
       }
 
+      const cancelled = this.superseded(generation, existingStream ? undefined : stream);
+      if (cancelled) return cancelled;
+
       this.videoElement.srcObject = stream;
       await new Promise<void>((resolve) => {
-        if (!this.videoElement) return resolve();
-        this.videoElement.onloadedmetadata = () => {
-          this.videoElement?.play().then(() => resolve()).catch(() => resolve());
-        };
+        const el = this.videoElement;
+        if (!el) return resolve();
+        const play = () => el.play().then(() => resolve()).catch(() => resolve());
+        if (el.readyState >= 1) play();
+        else el.onloadedmetadata = play;
       });
+      const cancelledWhilePlaying = this.superseded(generation);
+      if (cancelledWhilePlaying) return cancelledWhilePlaying;
 
       // 3. Initialize MediaPipe FilesetResolver & HandLandmarker if not already cached
       if (!this.handLandmarker) {
@@ -275,6 +314,9 @@ export class HandTrackingService {
         }
       }
 
+      const cancelledWhileLoading = this.superseded(generation);
+      if (cancelledWhileLoading) return cancelledWhileLoading;
+
       this.state.isLoading = false;
       this.state.isEnabled = true;
       this.state.error = null;
@@ -293,6 +335,8 @@ export class HandTrackingService {
       this.processVideoLoop();
       return true;
     } catch (err: unknown) {
+      const cancelled = this.superseded(generation);
+      if (cancelled) return cancelled;
       const errorObj = err as Error;
       const isPermissionDenied =
         errorObj?.name === 'NotAllowedError' ||
@@ -515,6 +559,9 @@ export class HandTrackingService {
   };
 
   public stop() {
+    this.generation++;
+    this.starting = null;
+    this.state.isLoading = false;
     this.isRunning = false;
     if (this.animationFrameId !== null) {
       cancelAnimationFrame(this.animationFrameId);

@@ -518,6 +518,8 @@ export default function App() {
           sceneManagerRef.current.cancelOngoingAnimations(true);
           sceneManagerRef.current.syncWithChess(chess, false);
         }
+        // Arriving after the rival has already moved: it is our turn on a running game, so no lesson
+        if (data.moves?.length && chess.turn() === data.side) leaveLessonForGameRef.current();
       },
       onPlayerJoined: (opponent, status) => {
         setMultiplayerState((prev) => ({
@@ -547,6 +549,7 @@ export default function App() {
         const promotion = (data.move as any).promotion || (data.move.flags?.includes('p') ? 'q' : undefined);
 
         if (data.move.color !== mySide && !isAlreadyApplied) {
+          leaveLessonForGameRef.current();   // the rival has moved: the lesson gives way to the real game
           try {
             const moveRes = chess.move({
               from: data.move.from as Square,
@@ -1205,6 +1208,11 @@ export default function App() {
     sceneManagerRef.current?.cancelOngoingAnimations();
     sceneManagerRef.current?.syncWithChess(chessRef.current, false);
   };
+
+  // Online, the game will not wait: once the rival has moved, an unfinished lesson ends and the real board comes up.
+  // The lesson is not marked done, so it is offered again in the next game played by hand or voice.
+  const leaveLessonForGameRef = useRef(() => {});
+  leaveLessonForGameRef.current = () => { if (tutorialChessRef.current) endLesson(false); };
 
   const handleResetGame = () => {
     if (gameMode === 'online') {

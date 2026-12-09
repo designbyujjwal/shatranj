@@ -306,6 +306,8 @@ export default function App() {
     if (!lesson) return handlePlayerMoveRef.current(from, to);
     try { lesson.move({ from, to }); } catch { return false; }
     setLessonStep('done');
+    // The pawn has moved, so the real game opens after the short "You are ready", whatever the step display does meanwhile
+    setTimeout(() => { if (tutorialChessRef.current === lesson) endLessonRef.current(true); }, 2400);
     return true;
   };
   const handleStudyCompleteRef = useRef<(sel: StudySelection) => void>(() => {});
@@ -1113,12 +1115,14 @@ export default function App() {
     if (trackingState.error && !trackingState.isEnabled && !trackingState.isLoading) { endLesson(false); return; }   // no camera: straight to the game, and the lesson waits for next time
     const lesson = tutorialChessRef.current;
     if (!lesson) return;
-    const pawnSquare = lesson.turn() === 'b' ? 'e7' : 'e2';
+    // The board decides: once the pawn has been moved the lesson is done, whatever the hand does next
+    if (lesson.history().length) { setLessonStep('done'); return; }
+    const pawnSquare = lessonSideRef.current === 'b' ? 'e7' : 'e2';
     let next: LessonStep;
     if (sceneManagerRef.current?.isPieceLifted()) next = hoverInfo?.isLegal ? 'release' : 'move';
     else if (!trackingState.isHandDetected) next = 'hand';
     else next = hoverInfo?.square === pawnSquare ? 'pinch' : 'hover';
-    if (next !== lessonStep) setLessonStep(next);
+    if (next !== lessonStep) setLessonStep((s) => (s === 'done' ? s : next));   // never step back from done
   }, [lessonStep, lessonKind, trackingState, hoverInfo]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   // The voice lesson moves on once the microphone is open (or waiting for Space). A microphone that stays off
@@ -1184,11 +1188,13 @@ export default function App() {
   // player's e-pawn (online too: the rival's moves wait behind it). The mouse needs none.
   const lessonKey = (kind: LessonKind) => (kind === 'voice' ? 'shatranj_voice_lesson_done' : 'shatranj_hand_lesson_done');
   const lessonKindRef = useRef<LessonKind>('hand');
+  const lessonSideRef = useRef<PieceColor>('w');   // the lesson pawn's colour (the board's turn flips once it has moved)
   const startLesson = (side: PieceColor, mode: ControlMode) => {
     if (mode === 'mouse') return;
     const kind: LessonKind = mode === 'voice' ? 'voice' : 'hand';
     try { if (localStorage.getItem(lessonKey(kind))) return; } catch { /* storage blocked: show it */ }
     lessonKindRef.current = kind;
+    lessonSideRef.current = side;
     setLessonKind(kind);
     const lesson = new Chess();
     lesson.load(side === 'b' ? '8/4p3/8/8/8/8/8/8 b - - 0 1' : '8/8/8/8/8/8/4P3/8 w - - 0 1', { skipValidation: true });
@@ -1213,6 +1219,9 @@ export default function App() {
   // The lesson is not marked done, so it is offered again in the next game played by hand or voice.
   const leaveLessonForGameRef = useRef(() => {});
   leaveLessonForGameRef.current = () => { if (tutorialChessRef.current) endLesson(false); };
+
+  const endLessonRef = useRef(endLesson);
+  endLessonRef.current = endLesson;
 
   const handleResetGame = () => {
     if (gameMode === 'online') {
@@ -1956,7 +1965,7 @@ export default function App() {
         <ControlLesson
           kind={lessonKind}
           step={lessonStep}
-          square={tutorialChessRef.current?.turn() === 'b' ? 'E5' : 'E4'}
+          square={lessonSideRef.current === 'b' ? 'E5' : 'E4'}
           holdToTalk={holdToTalk}
           onSkip={() => endLesson(true)}
         />

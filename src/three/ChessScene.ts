@@ -2909,34 +2909,10 @@ export class ChessSceneManager {
     if (across.lengthSq() < 1e-6) across.copy(axis);
     across.normalize();
     const D = Math.max(size.y, 0.8) * 2.9;
-    // Where the camera looks from: try directions around the king on the board side and keep the one most side-on
-    // to the fall (its base never faces the lens) with no piece in the way of the king, standing or fallen
-    const lyingAt = kingPos.clone().addScaledVector(dir, size.y * 0.5).setY(kingPos.y + size.y * 0.15);
-    const standAt = kingPos.clone().setY(kingPos.y + size.y * 0.55);
-    const others = Array.from(this.pieceObjects.values()).filter((p) => p !== king && p !== attacker);
-    const blockers = (camAt: THREE.Vector3) => {
-      let n = 0;
-      for (const target of [standAt, lyingAt]) {
-        const seg = new THREE.Line3(camAt, target), onSeg = new THREE.Vector3();
-        for (const p of others) {
-          const c = p.position.clone().setY(p.position.y + size.y * 0.35);
-          seg.closestPointToPoint(c, true, onSeg);
-          if (onSeg.distanceTo(c) < 0.42 && onSeg.distanceTo(target) > 0.3) n++;
-        }
-      }
-      return n;
-    };
-    let profile = axis.clone(), best = Infinity;
-    for (let deg = 0; deg < 360; deg += 15) {
-      const a = (deg * Math.PI) / 180;
-      const cand = new THREE.Vector3(Math.cos(a), 0, Math.sin(a));
-      if (cand.dot(out) > 0.25) continue;   // not from behind the king's own back rank
-      const camAt = kingPos.clone().addScaledVector(cand, D * 0.92).setY(kingPos.y + size.y * 0.42 + D * 0.62);
-      const score = blockers(camAt) * 10 + Math.abs(cand.dot(dir)) * 3 + Math.max(0, cand.dot(out)) * 2;
-      if (score < best) { best = score; profile = cand; }
-    }
+    // At right angles to the fall, on the board side of the king (the other way is off the board)
+    const profile = axis.clone().multiplyScalar(axis.dot(out) > 0 ? -1 : 1);
     const closeLook = kingPos.clone().addScaledVector(up, size.y * 0.42).addScaledVector(dir, size.y * 0.3);
-    const closePos = closeLook.clone().addScaledVector(profile, D * 0.92).addScaledVector(up, D * 0.62);   // side-on to the fall: the king tips across the frame, its base never faces the lens   // in front of the king, high enough to see over its pawns
+    const closePos = closeLook.clone().addScaledVector(profile, D * 0.92).addScaledVector(up, D * 0.62);   // side-on to the fall: the king tips across the frame, its base never faces the lens
     const lateLook = closeLook.clone().addScaledVector(dir, size.y * 0.35).addScaledVector(up, -size.y * 0.25);   // follows the king down
     this.cineCam = { pos: fromCam.clone(), look: fromLook.clone() };
     this.setCinematicFrame(true);

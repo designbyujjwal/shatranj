@@ -155,7 +155,9 @@ export default function App() {
   const tutorialChessRef = useRef<Chess | null>(null);
   // Online: the rival is still in their own hand lesson (they see the lesson; this side sees a note)
   const [rivalInLesson, setRivalInLesson] = useState(false);
-  const boardUiHidden = showOnboarding || profileBookOpen;
+  // False only while a checkmate is played out in close-up (see below): the board's controls step aside for it
+  const [resultShown, setResultShown] = useState(true);
+  const boardUiHidden = showOnboarding || profileBookOpen || !resultShown;
   // Music is silent only while a game is being played: the profile book read over the board brings it back
   const isInBoardScene = !showOnboarding && !showControlModeModal && !showMatchSetupModal && !showCourierInvite && !profileBookOpen;
 
@@ -201,7 +203,6 @@ export default function App() {
   useEffect(() => { if (!pendingPromotion) voiceControl.clearPromotionAsk(); }, [pendingPromotion]);
   const [gameOver, setGameOver] = useState<{ winner: 'w' | 'b' | 'draw' | null; reason: string } | null>(null);
   // Checkmate is played out on the board first (the strike and the king's fall); the winner screen follows a moment later
-  const [resultShown, setResultShown] = useState(true);
   const isGameOver = !!gameOver;
   useEffect(() => {
     if (!isGameOver || !chessRef.current.isCheckmate()) { setResultShown(true); return; }
@@ -2154,6 +2155,7 @@ export default function App() {
 
       {/* Peer-to-Peer Online Real-Time Webcam & Match Control Folio Card */}
       {gameMode === 'online' && (
+        <div style={{ opacity: resultShown ? 1 : 0, transition: 'opacity .6s', pointerEvents: resultShown ? undefined : 'none' }}>   {/* faded, not unmounted, during the checkmate close-up: the call keeps its sound */}
         <OpponentVideoCard
           opponent={multiplayerState.opponent}
           remoteStream={remoteStream}
@@ -2180,6 +2182,7 @@ export default function App() {
             setMultiplayerState((prev) => ({ ...prev, pendingUndoFromMe: true }));
           }}
         />
+        </div>
       )}
 
       {/* Online duel status: the same pill as the game's live move readout (GameControls), in the same place.

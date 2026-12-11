@@ -872,7 +872,7 @@ export class ChessSceneManager {
    */
   public syncWithChess(chess: Chess, preserveOngoingCaptures = true) {
     // A new game, an undo or a reload: the fallen king stands up again
-    if (this.matedKing && !chess.isCheckmate()) { this.matedKing = null; this.mateToken++; }
+    if (this.matedKing && !chess.isCheckmate()) { this.matedKing = null; this.mateToken++; this.endCinematic(); }
     if (this.practiceChess && chess !== this.practiceChess) return;   // the lesson's board stays up; the game is drawn when it ends
     // 1. Cancel in-flight board animations (preserves ongoing capture flights if true)
     this.cancelOngoingAnimations(!preserveOngoingCaptures);
@@ -2849,36 +2849,111 @@ export class ChessSceneManager {
     requestAnimationFrame(waitForBoard);
   }
 
+  /** The checkmate close-up: while set, it places the camera every frame. */
+  private cineCam: { pos: THREE.Vector3; look: THREE.Vector3 } | null = null;
+  private cineBars: HTMLDivElement | null = null;
+  private cineRestore: number | undefined;
+
+  /** Letterbox bars and a dark vignette over the board, faded in or out */
+  private setCinematicFrame(on: boolean) {
+    if (!this.cineBars) {
+      const el = document.createElement('div');
+      el.setAttribute('aria-hidden', 'true');
+      el.style.cssText = 'position:fixed;inset:0;z-index:45;pointer-events:none;opacity:0;transition:opacity .9s ease';
+      el.innerHTML =
+        '<div style="position:absolute;inset:0;background:radial-gradient(ellipse 55% 50% at 50% 50%,transparent 35%,rgba(4,3,2,.78) 100%)"></div>' +
+        '<div data-bar style="position:absolute;left:0;right:0;top:0;height:11vh;background:#050403;transform:translateY(-100%);transition:transform .9s cubic-bezier(.2,.7,.2,1)"></div>' +
+        '<div data-bar style="position:absolute;left:0;right:0;bottom:0;height:11vh;background:#050403;transform:translateY(100%);transition:transform .9s cubic-bezier(.2,.7,.2,1)"></div>';
+      document.body.appendChild(el);
+      this.cineBars = el;
+    }
+    const el = this.cineBars;
+    requestAnimationFrame(() => {
+      el.style.opacity = on ? '1' : '0';
+      el.querySelectorAll<HTMLDivElement>('[data-bar]').forEach((b) => { b.style.transform = on ? 'none' : ''; });
+    });
+  }
+
+  /** Back to the player's view of the board, eased by the usual camera follow */
+  private endCinematic() {
+    window.clearTimeout(this.cineRestore);
+    if (this.cineCam) {
+      this.camera.position.copy(this.cineCam.pos);
+      this.currentCameraLookAt.copy(this.cineCam.look);
+      this.cineCam = null;
+    }
+    if (this.cineBars) this.setCinematicFrame(false);
+  }
+
   private strikeAndTopple(king: PieceMeshObject, attacker: PieceMeshObject | null, token: number, onDone?: () => void) {
     const kingPos = king.position.clone(), kingQ = king.quaternion.clone();
     const from = attacker ? attacker.position.clone() : kingPos.clone().add(new THREE.Vector3(0, 0, king.userData.color === 'w' ? -1 : 1));
     const dir = new THREE.Vector3(kingPos.x - from.x, 0, kingPos.z - from.z);
     if (dir.lengthSq() < 1e-6) dir.set(0, 0, 1);
     dir.normalize();
-    const axis = new THREE.Vector3(0, 1, 0).cross(dir).normalize();   // tipping about this axis moves the top along dir
+    const up = new THREE.Vector3(0, 1, 0);
+    const axis = up.clone().cross(dir).normalize();   // tipping about this axis moves the top along dir
     const size = new THREE.Box3().setFromObject(king).getSize(new THREE.Vector3());
     const pivot = kingPos.clone().addScaledVector(dir, Math.min(size.x, size.z) * 0.42);   // the far edge of its base
     const atkPos = attacker?.position.clone(), atkQ = attacker?.quaternion.clone();
-    const lungeAxis = new THREE.Vector3(0, 1, 0).cross(dir).normalize();
+    const lungeAxis = axis.clone();
     const shadow = king.userData.shadowPlane;
 
-    const PAUSE = 0.45, LUNGE = 0.32, BACK = 0.38, ROCK = 0.22, FALL = 0.55, SETTLE = 0.35;
-    const HIT = PAUSE + LUNGE;
-    const FALL_AT = HIT + ROCK, END = FALL_AT + FALL + SETTLE;
+    // The close-up: low, from just off the board's edge nearest the king, looking in (nothing stands between),
+    // so the fall plays across the frame with the attacker beyond
+    const fromCam = this.camera.position.clone(), fromLook = this.currentCameraLookAt.clone();
+    const out = Math.abs(kingPos.x) > Math.abs(kingPos.z)
+      ? new THREE.Vector3(Math.sign(kingPos.x) || 1, 0, 0)
+      : new THREE.Vector3(0, 0, Math.sign(kingPos.z) || 1);
+    const across = dir.clone().sub(out.clone().multiplyScalar(dir.dot(out)));   // the fall's sideways part, seen from the edge
+    if (across.lengthSq() < 1e-6) across.copy(axis);
+    across.normalize();
+    const D = Math.max(size.y, 0.8) * 2.9;
+    const closeLook = kingPos.clone().addScaledVector(up, size.y * 0.42).addScaledVector(dir, size.y * 0.3);
+    const closePos = closeLook.clone().addScaledVector(out, D * 0.9).addScaledVector(across, -D * 0.22).addScaledVector(up, D * 0.36);
+    const lateLook = closeLook.clone().addScaledVector(dir, size.y * 0.35).addScaledVector(up, -size.y * 0.25);   // follows the king down
+    this.cineCam = { pos: fromCam.clone(), look: fromLook.clone() };
+    this.setCinematicFrame(true);
+
+    const PUSH = 1.1, LUNGE = 0.32, BACK = 0.38, ROCK = 0.26, FALL = 0.6, SETTLE = 0.4, HOLD = 0.35;
+    const HIT = PUSH + LUNGE;
+    const FALL_AT = HIT + ROCK, LAND = FALL_AT + FALL, END = LAND + SETTLE + HOLD;
     const LIE = Math.PI * 0.47;   // on its side, resting on the rim of the base and the cross
     let hitDone = false, landed = false;
     const q = new THREE.Quaternion();
-    const t0 = performance.now();
-    const ease = (x: number) => x * x * x;   // gravity: slow to leave, fast at the end
+    const smooth = (x: number) => { const c = Math.min(1, Math.max(0, x)); return c * c * (3 - 2 * c); };
+    const gravity = (x: number) => x * x * x;   // slow to leave, fast at the end
+    let t = 0, last = performance.now();
 
     const step = () => {
       if (token !== this.mateToken) return;
-      const t = (performance.now() - t0) / 1000;
+      const now = performance.now();
+      // Slow motion from the blow until the king lands
+      const rate = t >= HIT - 0.05 && t < LAND + 0.1 ? 0.45 : 1;
+      t += Math.min(0.05, (now - last) / 1000) * rate;
+      last = now;
+
+      // Camera: push in to the close-up, then drift with the king as it goes down
+      if (this.cineCam) {
+        const k = smooth(t / PUSH);
+        this.cineCam.pos.lerpVectors(fromCam, closePos, k);
+        this.cineCam.look.lerpVectors(fromLook, closeLook, k);
+        const f = smooth((t - FALL_AT) / (FALL + SETTLE));
+        if (f > 0) {
+          this.cineCam.look.lerp(lateLook, f);
+          this.cineCam.pos.addScaledVector(dir, -D * 0.06 * f).addScaledVector(up, -D * 0.05 * f);
+        }
+        if (landed && t < LAND + 0.18) {   // a small shake where the king hits the board
+          const a = (1 - (t - LAND) / 0.18) * 0.012 * D;
+          this.cineCam.pos.x += (Math.random() - 0.5) * a;
+          this.cineCam.pos.y += (Math.random() - 0.5) * a;
+        }
+      }
 
       // The attacker leans in and strikes, then settles back on its square
       if (attacker && atkPos && atkQ) {
         let reach = 0;
-        if (t > PAUSE && t < HIT) reach = Math.sin(((t - PAUSE) / LUNGE) * Math.PI * 0.5);
+        if (t > PUSH && t < HIT) reach = Math.sin(((t - PUSH) / LUNGE) * Math.PI * 0.5);
         else if (t >= HIT && t < HIT + BACK) reach = 1 - (t - HIT) / BACK;
         attacker.position.copy(atkPos).addScaledVector(dir, reach * 0.32);
         attacker.position.y = atkPos.y + Math.sin(reach * Math.PI) * 0.08;
@@ -2889,10 +2964,10 @@ export class ChessSceneManager {
       // The king: a shudder from the blow, a rock back, then the fall and a small bounce where it lands
       let angle = 0;
       if (t >= HIT && t < FALL_AT) angle = -Math.sin(((t - HIT) / ROCK) * Math.PI) * 0.12 + ((t - HIT) / ROCK) * 0.06;
-      else if (t >= FALL_AT && t < FALL_AT + FALL) angle = 0.06 + (LIE - 0.06) * ease((t - FALL_AT) / FALL);
-      else if (t >= FALL_AT + FALL) {
+      else if (t >= FALL_AT && t < LAND) angle = 0.06 + (LIE - 0.06) * gravity((t - FALL_AT) / FALL);
+      else if (t >= LAND) {
         if (!landed) { landed = true; soundEffects.playMoveSound(); }
-        const k = Math.min(1, (t - FALL_AT - FALL) / SETTLE);
+        const k = Math.min(1, (t - LAND) / SETTLE);
         angle = LIE - Math.sin(k * Math.PI) * 0.07 * (1 - k);
       }
       q.setFromAxisAngle(axis, angle);
@@ -2904,8 +2979,10 @@ export class ChessSceneManager {
         shadow.scale.setScalar(1 + lean * 0.5);
       }
 
-      if (t < END) requestAnimationFrame(step);
-      else onDone?.();
+      if (t < END) { requestAnimationFrame(step); return; }
+      onDone?.();
+      // Hold the close-up while the winner screen comes up, then hand the camera back
+      this.cineRestore = window.setTimeout(() => { if (token === this.mateToken) this.endCinematic(); }, 1800);
     };
     requestAnimationFrame(step);
   }
@@ -2936,7 +3013,11 @@ export class ChessSceneManager {
 
   private animate = () => {
     // Camera animation
-    if (this.study.ownsCamera) {
+    if (this.cineCam) {
+      // the checkmate close-up drives the camera
+      this.camera.position.copy(this.cineCam.pos);
+      this.camera.lookAt(this.cineCam.look);
+    } else if (this.study.ownsCamera) {
       // the study drives the camera on the landing page and in the book
     } else if (this.isOrbitTransitioning) {
       const now = performance.now();

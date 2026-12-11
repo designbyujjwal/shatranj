@@ -2917,38 +2917,46 @@ export class ChessSceneManager {
     this.cineCam = { pos: fromCam.clone(), look: fromLook.clone() };
     this.setCinematicFrame(true);
 
-    const PUSH = 1.1, LUNGE = 0.32, BACK = 0.38, ROCK = 0.26, FALL = 0.6, SETTLE = 0.4, HOLD = 0.35;
+    const PUSH = 1.7, LUNGE = 0.32, BACK = 0.38, ROCK = 0.26, FALL = 0.6, SETTLE = 0.4, HOLD = 0.35;
     const HIT = PUSH + LUNGE;
     const FALL_AT = HIT + ROCK, LAND = FALL_AT + FALL, END = LAND + SETTLE + HOLD;
     const LIE = Math.PI * 0.47;   // on its side, resting on the rim of the base and the cross
     let hitDone = false, landed = false;
     const q = new THREE.Quaternion();
     const smooth = (x: number) => { const c = Math.min(1, Math.max(0, x)); return c * c * (3 - 2 * c); };
+    const smoother = (x: number) => { const c = Math.min(1, Math.max(0, x)); return c * c * c * (c * (c * 6 - 15) + 10); };   // eases in and out with no jolt
+    // The push-in glides on a curve around what it looks at (turning and closing in together), not in a straight line
+    const fromOff = fromCam.clone().sub(fromLook), toOff = closePos.clone().sub(closeLook);
+    const fromLen = fromOff.length(), toLen = toOff.length();
+    const turn = new THREE.Quaternion().setFromUnitVectors(fromOff.clone().normalize(), toOff.clone().normalize());
+    const noTurn = new THREE.Quaternion(), turnNow = new THREE.Quaternion();
     const gravity = (x: number) => x * x * x;   // slow to leave, fast at the end
     let t = 0, last = performance.now();
 
     const step = () => {
       if (token !== this.mateToken) return;
       const now = performance.now();
-      // Slow motion from the blow until the king lands
-      const rate = t >= HIT - 0.05 && t < LAND + 0.1 ? 0.45 : 1;
+      // Slow motion from the blow until the king lands, eased in and out
+      const slow = smooth((t - (HIT - 0.3)) / 0.3) * (1 - smooth((t - (LAND + 0.05)) / 0.35));
+      const rate = 1 - 0.55 * slow;
       t += Math.min(0.05, (now - last) / 1000) * rate;
       last = now;
 
       // Camera: push in to the close-up, then drift with the king as it goes down
       if (this.cineCam) {
-        const k = smooth(t / PUSH);
-        this.cineCam.pos.lerpVectors(fromCam, closePos, k);
+        const k = smoother(t / PUSH);
         this.cineCam.look.lerpVectors(fromLook, closeLook, k);
+        turnNow.slerpQuaternions(noTurn, turn, k);
+        this.cineCam.pos.copy(fromOff).normalize().applyQuaternion(turnNow)
+          .multiplyScalar(fromLen + (toLen - fromLen) * k).add(this.cineCam.look);
         const f = smooth((t - FALL_AT) / (FALL + SETTLE));
         if (f > 0) {
           this.cineCam.look.lerp(lateLook, f);
           this.cineCam.pos.addScaledVector(dir, -D * 0.06 * f).addScaledVector(up, -D * 0.05 * f);
         }
-        if (landed && t < LAND + 0.18) {   // a small shake where the king hits the board
-          const a = (1 - (t - LAND) / 0.18) * 0.012 * D;
-          this.cineCam.pos.x += (Math.random() - 0.5) * a;
-          this.cineCam.pos.y += (Math.random() - 0.5) * a;
+        if (landed) {   // a small, quickly dying wobble where the king hits the board
+          const since = t - LAND;
+          this.cineCam.pos.y += Math.exp(-since * 12) * Math.sin(since * 48) * 0.008 * D;
         }
       }
 
@@ -2956,7 +2964,7 @@ export class ChessSceneManager {
       if (attacker && atkPos && atkQ) {
         let reach = 0;
         if (t > PUSH && t < HIT) reach = Math.sin(((t - PUSH) / LUNGE) * Math.PI * 0.5);
-        else if (t >= HIT && t < HIT + BACK) reach = 1 - (t - HIT) / BACK;
+        else if (t >= HIT && t < HIT + BACK) reach = 1 - smoother((t - HIT) / BACK);
         attacker.position.copy(atkPos).addScaledVector(dir, reach * 0.32);
         attacker.position.y = atkPos.y + Math.sin(reach * Math.PI) * 0.08;
         attacker.quaternion.copy(atkQ).premultiply(q.setFromAxisAngle(lungeAxis, reach * 0.32));

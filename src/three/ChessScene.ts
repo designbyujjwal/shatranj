@@ -2899,8 +2899,8 @@ export class ChessSceneManager {
     const lungeAxis = axis.clone();
     const shadow = king.userData.shadowPlane;
 
-    // The close-up: low, from just off the board's edge nearest the king, looking in (nothing stands between),
-    // so the fall plays across the frame with the attacker beyond
+    // The close-up: facing the king from the board's side, raised to see over the pawns before it,
+    // so the fall plays across the frame
     const fromCam = this.camera.position.clone(), fromLook = this.currentCameraLookAt.clone();
     const out = Math.abs(kingPos.x) > Math.abs(kingPos.z)
       ? new THREE.Vector3(Math.sign(kingPos.x) || 1, 0, 0)
@@ -2910,7 +2910,7 @@ export class ChessSceneManager {
     across.normalize();
     const D = Math.max(size.y, 0.8) * 2.9;
     const closeLook = kingPos.clone().addScaledVector(up, size.y * 0.42).addScaledVector(dir, size.y * 0.3);
-    const closePos = closeLook.clone().addScaledVector(out, D * 0.9).addScaledVector(across, -D * 0.22).addScaledVector(up, D * 0.36);
+    const closePos = closeLook.clone().addScaledVector(out, -D * 0.85).addScaledVector(across, -D * 0.22).addScaledVector(up, D * 0.62);   // in front of the king, high enough to see over its pawns
     const lateLook = closeLook.clone().addScaledVector(dir, size.y * 0.35).addScaledVector(up, -size.y * 0.25);   // follows the king down
     this.cineCam = { pos: fromCam.clone(), look: fromLook.clone() };
     this.setCinematicFrame(true);

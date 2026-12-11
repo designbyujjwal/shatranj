@@ -2910,7 +2910,7 @@ export class ChessSceneManager {
     across.normalize();
     const D = Math.max(size.y, 0.8) * 2.9;
     const closeLook = kingPos.clone().addScaledVector(up, size.y * 0.42).addScaledVector(dir, size.y * 0.3);
-    const closePos = closeLook.clone().addScaledVector(out, -D * 0.85).addScaledVector(across, -D * 0.22).addScaledVector(up, D * 0.62);   // in front of the king, high enough to see over its pawns
+    const closePos = closeLook.clone().addScaledVector(out, -D * 0.7).addScaledVector(across, -D * 0.6).addScaledVector(up, D * 0.62);   // on the side the king falls away from: nothing ends up in front of it   // in front of the king, high enough to see over its pawns
     const lateLook = closeLook.clone().addScaledVector(dir, size.y * 0.35).addScaledVector(up, -size.y * 0.25);   // follows the king down
     this.cineCam = { pos: fromCam.clone(), look: fromLook.clone() };
     this.setCinematicFrame(true);

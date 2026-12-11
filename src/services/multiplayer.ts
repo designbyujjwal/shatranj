@@ -134,6 +134,29 @@ class MultiplayerService {
     if (this.pc) {
       this.attachLocalTracksToPC(stream);
     }
+    // The camera came first (hand tracking): the call still needs the voice, so ask for the microphone on its own
+    if (!stream.getAudioTracks().length && this.currentRoomId) this.addMicrophone();
+  }
+
+  /** Add the microphone to a stream that has only the camera (the hand tracker's), keeping that camera. */
+  private micPromise: Promise<void> | null = null;
+  private addMicrophone(): Promise<void> {
+    if (this.micPromise) return this.micPromise;
+    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) return Promise.resolve();
+    this.micPromise = navigator.mediaDevices
+      .getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } })
+      .then((mic) => {
+        const track = mic.getAudioTracks()[0];
+        if (!track) return;
+        const merged = new MediaStream([...(this.localStream?.getVideoTracks() ?? []), track]);
+        this.localStream = merged;
+        this.callbacks.onLocalStream?.(merged);
+        this.attachLocalTracksToPC(merged);
+        this.broadcastMediaState();   // the rival's card shows the microphone as on
+      })
+      .catch((err) => console.warn('[Multiplayer] No microphone for the call:', err))
+      .finally(() => { this.micPromise = null; });
+    return this.micPromise;
   }
 
   public getRemoteStream(): MediaStream | null {
@@ -199,7 +222,10 @@ class MultiplayerService {
   }
 
   public async ensureLocalMedia(): Promise<MediaStream | null> {
-    if (this.localStream) return this.localStream;
+    if (this.localStream) {
+      if (!this.localStream.getAudioTracks().length) await this.addMicrophone();   // the hand tracker's camera alone has no voice
+      return this.localStream;
+    }
     if (this.mediaPromise) return this.mediaPromise;
     // A voice duel is a voice call: the mic only, no camera
     if (this.lastJoinParams?.controlMode === 'voice') return this.initVoiceMedia();

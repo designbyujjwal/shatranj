@@ -124,6 +124,23 @@ export const OpponentVideoCard: React.FC<OpponentVideoCardProps> = ({
     }
   }, [localStream]);
 
+  // Sound blocked by the browser: the next click or key press anywhere lets the rival's voice through
+  useEffect(() => {
+    if (!autoplayBlocked) return;
+    const unblock = () => {
+      const v = remoteVideoRef.current;
+      if (!v) return;
+      v.muted = false;
+      v.play().then(() => { setIsOpponentMuted(false); setAutoplayBlocked(false); }).catch(() => { v.muted = true; });
+    };
+    window.addEventListener('pointerdown', unblock, true);
+    window.addEventListener('keydown', unblock, true);
+    return () => {
+      window.removeEventListener('pointerdown', unblock, true);
+      window.removeEventListener('keydown', unblock, true);
+    };
+  }, [autoplayBlocked]);
+
   const toggleLocalMic = () => {
     const active = multiplayer.toggleMic();
     setIsMicMuted(!active);

@@ -200,6 +200,21 @@ export default function App() {
   // Once no promotion is waiting (chosen, undone, a new game), a spoken answer is no longer expected
   useEffect(() => { if (!pendingPromotion) voiceControl.clearPromotionAsk(); }, [pendingPromotion]);
   const [gameOver, setGameOver] = useState<{ winner: 'w' | 'b' | 'draw' | null; reason: string } | null>(null);
+  // Checkmate is played out on the board first (the strike and the king's fall); the winner screen follows a moment later
+  const [resultShown, setResultShown] = useState(true);
+  const isGameOver = !!gameOver;
+  useEffect(() => {
+    if (!isGameOver || !chessRef.current.isCheckmate()) { setResultShown(true); return; }
+    setResultShown(false);
+    let alive = true;
+    let pause: ReturnType<typeof setTimeout> | undefined;
+    const reveal = () => { if (alive) setResultShown(true); };
+    const afterFall = () => { pause = setTimeout(reveal, 1300); };
+    if (sceneManagerRef.current) sceneManagerRef.current.playCheckmateFall(chessRef.current, afterFall);
+    else afterFall();
+    const cap = setTimeout(reveal, 9000);   // the screen never waits longer than this
+    return () => { alive = false; clearTimeout(pause); clearTimeout(cap); };
+  }, [isGameOver]);   // eslint-disable-line react-hooks/exhaustive-deps
   // Dev preview of the winner screen (?preview=victory): waits for the loading veil to clear so the
   // entrance is visible, and Continue replays it
   const [previewRun, setPreviewRun] = useState(0);
@@ -2057,7 +2072,7 @@ export default function App() {
       )}
 
       {/* Game Over Celebration Modal */}
-      {gameOver && (
+      {gameOver && resultShown && (
         <div style={profileBookOpen ? { visibility: 'hidden' } : undefined}>   {/* kept mounted (and its intro not replayed) while the standings are open */}
         <GameOverModal
           winner={gameOver.winner}

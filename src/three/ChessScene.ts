@@ -781,6 +781,7 @@ export class ChessSceneManager {
    * transform, original non-transparent material, and resting shadow.
    */
   private resetPieceToSquare(piece: PieceMeshObject, sq: Square) {
+    if (piece === this.matedKing) { piece.userData.square = sq; return; }   // the checkmated king stays where it fell
     if (piece === this.grabbedPiece) {
       piece.userData.square = sq;
       const worldPos = this.squareToWorldPos(sq);
@@ -870,6 +871,8 @@ export class ChessSceneManager {
    * reuses existing meshes, and restores any previously captured/undone pieces.
    */
   public syncWithChess(chess: Chess, preserveOngoingCaptures = true) {
+    // A new game, an undo or a reload: the fallen king stands up again
+    if (this.matedKing && !chess.isCheckmate()) { this.matedKing = null; this.mateToken++; }
     if (this.practiceChess && chess !== this.practiceChess) return;   // the lesson's board stays up; the game is drawn when it ends
     // 1. Cancel in-flight board animations (preserves ongoing capture flights if true)
     this.cancelOngoingAnimations(!preserveOngoingCaptures);
@@ -2817,6 +2820,95 @@ export class ChessSceneManager {
    * not captures, and the game's own updates (a rival's moves online) wait until it is cleared and the game synced.
    */
   public practiceChess: Chess | null = null;
+
+  /**
+   * The end of a game by checkmate, played out on the board: once the mating move has landed, the piece that gave mate
+   * lunges at the king and strikes; the king rocks back, topples over its base away from the blow and stays down.
+   * onDone runs when the king has settled.
+   */
+  private matedKing: PieceMeshObject | null = null;
+  private mateToken = 0;
+  public playCheckmateFall(chess: Chess, onDone?: () => void) {
+    if (!chess.isCheckmate()) { onDone?.(); return; }
+    const token = ++this.mateToken;
+    const kingColor = chess.turn();
+    const last = chess.history({ verbose: true }).slice(-1)[0];
+    const find = (pred: (p: PieceMeshObject) => boolean) => Array.from(this.pieceObjects.values()).find(pred) ?? null;
+    const startAt = performance.now();
+    // Wait for the mating move (and any capture it made) to finish landing; give up waiting after 3 s
+    const waitForBoard = () => {
+      if (token !== this.mateToken) return;
+      const busy = Array.from(this.pieceObjects.values()).some((p) => p.userData.isAnimating) || this.grabbedPiece !== null;
+      if (busy && performance.now() - startAt < 3000) { requestAnimationFrame(waitForBoard); return; }
+      const king = find((p) => p.userData.type === 'k' && p.userData.color === kingColor);
+      const attacker = last ? find((p) => p.userData.square === last.to) : null;
+      if (!king) { onDone?.(); return; }
+      this.matedKing = king;
+      this.strikeAndTopple(king, attacker, token, onDone);
+    };
+    requestAnimationFrame(waitForBoard);
+  }
+
+  private strikeAndTopple(king: PieceMeshObject, attacker: PieceMeshObject | null, token: number, onDone?: () => void) {
+    const kingPos = king.position.clone(), kingQ = king.quaternion.clone();
+    const from = attacker ? attacker.position.clone() : kingPos.clone().add(new THREE.Vector3(0, 0, king.userData.color === 'w' ? -1 : 1));
+    const dir = new THREE.Vector3(kingPos.x - from.x, 0, kingPos.z - from.z);
+    if (dir.lengthSq() < 1e-6) dir.set(0, 0, 1);
+    dir.normalize();
+    const axis = new THREE.Vector3(0, 1, 0).cross(dir).normalize();   // tipping about this axis moves the top along dir
+    const size = new THREE.Box3().setFromObject(king).getSize(new THREE.Vector3());
+    const pivot = kingPos.clone().addScaledVector(dir, Math.min(size.x, size.z) * 0.42);   // the far edge of its base
+    const atkPos = attacker?.position.clone(), atkQ = attacker?.quaternion.clone();
+    const lungeAxis = new THREE.Vector3(0, 1, 0).cross(dir).normalize();
+    const shadow = king.userData.shadowPlane;
+
+    const PAUSE = 0.45, LUNGE = 0.32, BACK = 0.38, ROCK = 0.22, FALL = 0.55, SETTLE = 0.35;
+    const HIT = PAUSE + LUNGE;
+    const FALL_AT = HIT + ROCK, END = FALL_AT + FALL + SETTLE;
+    const LIE = Math.PI * 0.47;   // on its side, resting on the rim of the base and the cross
+    let hitDone = false, landed = false;
+    const q = new THREE.Quaternion();
+    const t0 = performance.now();
+    const ease = (x: number) => x * x * x;   // gravity: slow to leave, fast at the end
+
+    const step = () => {
+      if (token !== this.mateToken) return;
+      const t = (performance.now() - t0) / 1000;
+
+      // The attacker leans in and strikes, then settles back on its square
+      if (attacker && atkPos && atkQ) {
+        let reach = 0;
+        if (t > PAUSE && t < HIT) reach = Math.sin(((t - PAUSE) / LUNGE) * Math.PI * 0.5);
+        else if (t >= HIT && t < HIT + BACK) reach = 1 - (t - HIT) / BACK;
+        attacker.position.copy(atkPos).addScaledVector(dir, reach * 0.32);
+        attacker.position.y = atkPos.y + Math.sin(reach * Math.PI) * 0.08;
+        attacker.quaternion.copy(atkQ).premultiply(q.setFromAxisAngle(lungeAxis, reach * 0.32));
+      }
+      if (!hitDone && t >= HIT) { hitDone = true; soundEffects.playCaptureSound(); }
+
+      // The king: a shudder from the blow, a rock back, then the fall and a small bounce where it lands
+      let angle = 0;
+      if (t >= HIT && t < FALL_AT) angle = -Math.sin(((t - HIT) / ROCK) * Math.PI) * 0.12 + ((t - HIT) / ROCK) * 0.06;
+      else if (t >= FALL_AT && t < FALL_AT + FALL) angle = 0.06 + (LIE - 0.06) * ease((t - FALL_AT) / FALL);
+      else if (t >= FALL_AT + FALL) {
+        if (!landed) { landed = true; soundEffects.playMoveSound(); }
+        const k = Math.min(1, (t - FALL_AT - FALL) / SETTLE);
+        angle = LIE - Math.sin(k * Math.PI) * 0.07 * (1 - k);
+      }
+      q.setFromAxisAngle(axis, angle);
+      king.position.copy(kingPos).sub(pivot).applyQuaternion(q).add(pivot);
+      king.quaternion.copy(kingQ).premultiply(q);
+      if (shadow) {
+        const lean = Math.min(1, Math.max(0, angle) / LIE);
+        shadow.position.set(kingPos.x + dir.x * size.y * 0.45 * lean, shadow.position.y, kingPos.z + dir.z * size.y * 0.45 * lean);
+        shadow.scale.setScalar(1 + lean * 0.5);
+      }
+
+      if (t < END) requestAnimationFrame(step);
+      else onDone?.();
+    };
+    requestAnimationFrame(step);
+  }
 
   public isPieceLifted(): boolean {
     return this.grabbedPiece !== null;

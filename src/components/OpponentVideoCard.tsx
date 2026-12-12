@@ -8,7 +8,8 @@ interface OpponentVideoCardProps {
   remoteStream: MediaStream | null;
   localStream: MediaStream | null;
   mySide: PieceColor | 'spectator' | null;
-  showCameras?: boolean;   // false in a voice duel: a voice call, no webcams
+  showCameras?: boolean;   // false for a call without webcams
+  aboveVoiceBar?: boolean;   // a voice duel: the card sits above the voice bar along the bottom on smaller screens
   currentTurn: PieceColor;
   isMyTurn: boolean;
   isInCheck: boolean;
@@ -41,6 +42,7 @@ export const OpponentVideoCard: React.FC<OpponentVideoCardProps> = ({
   localStream,
   mySide,
   showCameras = true,
+  aboveVoiceBar = false,
   currentTurn,
   isMyTurn,
   isInCheck,
@@ -294,7 +296,7 @@ export const OpponentVideoCard: React.FC<OpponentVideoCardProps> = ({
       </div>
 
       {/* 2. Your own camera: the same parchment card, in your corner at bottom left */}
-      <div className={`absolute ${showCameras ? 'bottom-4' : 'bottom-20 xl:bottom-4'} left-4 sm:left-6 z-30 pointer-events-auto select-none`}>
+      <div className={`absolute ${showCameras && !aboveVoiceBar ? 'bottom-4' : 'bottom-20 xl:bottom-4'} left-4 sm:left-6 z-30 pointer-events-auto select-none`}>
         <div id="self-video-card" className="hud-paper relative w-52 sm:w-60 md:w-68 rounded-xl p-2.5 sm:p-3">
           <div className="flex items-center justify-between gap-2 mb-2 pb-1.5 border-b border-[#7d481b]/20">
             <div className="flex items-center gap-1.5 min-w-0">

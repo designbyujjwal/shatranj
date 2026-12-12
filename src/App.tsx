@@ -421,8 +421,8 @@ export default function App() {
     const loop = () => {
       const scene = sceneManagerRef.current;
       if (scene) {
-        // Disallow spatial dragging while bot is in active transit
-        if (!isBotMoving) {
+        // Disallow spatial dragging while bot is in active transit; an online voice duel is played by voice alone
+        if (!isBotMoving && !(gameMode === 'online' && controlMode === 'voice')) {
           if (trackingState.isEnabled && trackingState.isHandDetected) {
             scene.handleSpatialPointer(
               trackingState.cursorPosition2D.x,
@@ -441,7 +441,7 @@ export default function App() {
 
     animId = requestAnimationFrame(loop);
     return () => cancelAnimationFrame(animId);
-  }, [trackingState, isBotMoving]);
+  }, [trackingState, isBotMoving, gameMode, controlMode]);
 
   // Compute captured pieces from chess history
   const updateCapturedPieces = useCallback(() => {
@@ -807,6 +807,7 @@ export default function App() {
         });
       }
     } else if (effectiveMode === 'voice') {
+      setIsCameraActive(false);   // the webcam is for the video call only: no hand control in a voice duel
       voiceControl.startListening(getLegalMoves);
     }
 
@@ -2157,11 +2158,11 @@ export default function App() {
       {gameMode === 'online' && (
         <div style={{ opacity: resultShown ? 1 : 0, transition: 'opacity .6s', pointerEvents: resultShown ? undefined : 'none' }}>   {/* faded, not unmounted, during the checkmate close-up: the call keeps its sound */}
         <OpponentVideoCard
+          aboveVoiceBar={controlMode === 'voice'}
           opponent={multiplayerState.opponent}
           remoteStream={remoteStream}
           localStream={localStream}
           mySide={multiplayerState.mySide}
-          showCameras={controlMode === 'virtual'}
           currentTurn={currentTurn}
           isMyTurn={currentTurn === multiplayerState.mySide}
           isInCheck={isInCheck}

@@ -3016,7 +3016,8 @@ export class ChessSceneManager {
   }
 
   /** The rival's carried piece, shown live: it rises, follows their hand and lights the square under it */
-  private rivalHold: { piece: PieceMeshObject; square: Square; home: THREE.Vector3; target: THREE.Vector3; seen: number; endedAt: number } | null = null;
+  private rivalHold: { piece: PieceMeshObject; square: Square; home: THREE.Vector3; target: THREE.Vector3; seen: number; endedAt: number; samples: { t: number; x: number; z: number }[]; lastStep: number } | null = null;
+  private static readonly RIVAL_DELAY_MS = 110;   // the rival's hand is played this far behind, blending between the positions received
   private rivalGlow: THREE.Mesh | null = null;
   public showRivalHold(h: HoldUpdate) {
     if (this.practiceChess || this.matedKing) return;
@@ -3025,14 +3026,17 @@ export class ChessSceneManager {
       if (this.rivalHold) this.clearRivalHold(true);
       const piece = Array.from(this.pieceObjects.values()).find((p) => p.userData.square === h.square && !p.userData.isGrabbed && !p.userData.isAnimating);
       if (!piece) return;
-      this.rivalHold = { piece, square: h.square, home: this.squareToWorldPos(h.square), target: new THREE.Vector3(h.x, this.PIECE_LIFT_HEIGHT, h.z), seen: now, endedAt: 0 };
+      this.rivalHold = { piece, square: h.square, home: this.squareToWorldPos(h.square), target: new THREE.Vector3(h.x, this.PIECE_LIFT_HEIGHT, h.z), seen: now, endedAt: 0, samples: [{ t: now, x: h.x, z: h.z }], lastStep: now };
       soundEffects.playLiftSound();
       return;
     }
     const hold = this.rivalHold;
     if (!hold || hold.square !== h.square) return;
     hold.seen = now;
-    if (h.kind === 'move') hold.target.set(h.x, this.PIECE_LIFT_HEIGHT, h.z);
+    if (h.kind === 'move') {
+      hold.samples.push({ t: now, x: h.x, z: h.z });
+      if (hold.samples.length > 24) hold.samples.shift();
+    }
     else hold.endedAt = now;   // set down: the move (if any) follows at once; otherwise it goes home
   }
 
@@ -3054,13 +3058,25 @@ export class ChessSceneManager {
     // Put back (no move followed the set-down), or the connection went quiet: home it goes
     if ((hold.endedAt && now - hold.endedAt > 700) || now - hold.seen > 3000) { this.clearRivalHold(true); return; }
     const p = hold.piece;
+    const dt = Math.min(0.05, (now - hold.lastStep) / 1000);
+    hold.lastStep = now;
     if (p.userData.isAnimating) return;
-    const vx = hold.target.x - p.position.x, vz = hold.target.z - p.position.z;
-    p.position.x += vx * 0.22;
-    p.position.z += vz * 0.22;
-    p.position.y += (hold.target.y - p.position.y) * 0.18;
-    p.rotation.z = -vx * 0.06;
-    p.rotation.x = vz * 0.06;
+    // Where the rival's hand was a moment ago, blended between the two positions received around then
+    const at = now - ChessSceneManager.RIVAL_DELAY_MS, sm = hold.samples;
+    let i = sm.length - 1;
+    while (i > 0 && sm[i - 1].t > at) i--;
+    const a = sm[Math.max(0, i - 1)], b = sm[i];
+    const k = b.t > a.t ? Math.min(1, Math.max(0, (at - a.t) / (b.t - a.t))) : 1;
+    hold.target.set(a.x + (b.x - a.x) * k, this.PIECE_LIFT_HEIGHT, a.z + (b.z - a.z) * k);
+    // A light follow on top, the same at any frame rate, to round off what is left of the network's unevenness
+    const follow = 1 - Math.exp(-dt * 22), rise = 1 - Math.exp(-dt * 9);
+    const vx = (hold.target.x - p.position.x) * follow, vz = (hold.target.z - p.position.z) * follow;
+    p.position.x += vx;
+    p.position.z += vz;
+    p.position.y += (hold.target.y - p.position.y) * rise;
+    // Leans a little into its motion, easing back upright when it stops
+    p.rotation.z += (-vx * 1.4 - p.rotation.z) * follow;
+    p.rotation.x += (vz * 1.4 - p.rotation.x) * follow;
     const shadow = p.userData.shadowPlane;
     if (shadow) {
       shadow.position.set(p.position.x, 0.082, p.position.z);

@@ -88,7 +88,7 @@ class MultiplayerService {
   }
   public isRated() { return this.wantRated; }
 
-  // The piece this player carries, streamed to the rival: lift and set-down at once, movement at most 15 times a second
+  // The piece this player carries, streamed to the rival: lift and set-down at once, movement at most 30 times a second
   // (the latest position always goes out last)
   private holdLastSent = 0;
   private holdPending: ReturnType<typeof setTimeout> | null = null;
@@ -99,7 +99,7 @@ class MultiplayerService {
       this.ws?.send(JSON.stringify({ type: 'hold', roomId: this.currentRoomId, ...h }));
     };
     if (this.holdPending) { clearTimeout(this.holdPending); this.holdPending = null; }
-    const wait = 66 - (performance.now() - this.holdLastSent);
+    const wait = 33 - (performance.now() - this.holdLastSent);
     if (h.kind !== 'move' || wait <= 0) send();
     else this.holdPending = setTimeout(() => { this.holdPending = null; send(); }, wait);
   }

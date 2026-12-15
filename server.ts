@@ -670,6 +670,18 @@ async function startServer() {
           return;
         }
 
+        // A piece being carried (lifted, moving, set down): passed straight to the rival so they see it live
+        if (type === 'hold') {
+          const opponent = clientSide === 'w' ? room.black : clientSide === 'b' ? room.white : undefined;
+          const kind = msg.kind === 'lift' || msg.kind === 'move' || msg.kind === 'end' ? msg.kind : null;
+          const square = typeof msg.square === 'string' && /^[a-h][1-8]$/.test(msg.square) ? msg.square : null;
+          const x = Number(msg.x), z = Number(msg.z);
+          if (kind && square && Number.isFinite(x) && Number.isFinite(z) && opponent && opponent.ws.readyState === WebSocket.OPEN) {
+            opponent.ws.send(JSON.stringify({ type: 'opponent_hold', kind, square, x: Math.max(-5, Math.min(5, x)), z: Math.max(-5, Math.min(5, z)) }));
+          }
+          return;
+        }
+
         // The player started or finished the hand lesson: the rival is told they are on their way
         if (type === 'lesson_state') {
           const me = clientSide === 'w' ? room.white : clientSide === 'b' ? room.black : undefined;

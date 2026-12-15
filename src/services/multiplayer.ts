@@ -37,7 +37,8 @@ export interface MultiplayerCallbacks {
   onRemoteStream?: (stream: MediaStream | null) => void;
   onLocalStream?: (stream: MediaStream | null) => void;
   onOpponentMediaState?: (data: { side: 'w' | 'b'; micMuted?: boolean; videoOff?: boolean }) => void;
-  onOpponentLesson?: (inLesson: boolean) => void;   // the rival is learning the hand controls before the first move
+  onOpponentLesson?: (inLesson: boolean) => void;
+  onOpponentHold?: (h: { kind: 'lift' | 'move' | 'end'; square: string; x: number; z: number }) => void;   // the rival's carried piece, live   // the rival is learning the hand controls before the first move
   onOpponentClock?: (data: { enabled: boolean; minutes: number; times: { w: number; b: number } | null; restart: boolean }) => void;
   onRatedStatus?: (data: { wanted: boolean; live: boolean; reason: string }) => void;
   onRatingUpdate?: (data: { counted: boolean; w: { before: number; after: number; delta: number }; b: { before: number; after: number; delta: number } }) => void;
@@ -86,6 +87,22 @@ class MultiplayerService {
     }
   }
   public isRated() { return this.wantRated; }
+
+  // The piece this player carries, streamed to the rival: lift and set-down at once, movement at most 15 times a second
+  // (the latest position always goes out last)
+  private holdLastSent = 0;
+  private holdPending: ReturnType<typeof setTimeout> | null = null;
+  public sendHold(h: { kind: 'lift' | 'move' | 'end'; square: string; x: number; z: number }) {
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN || !this.currentRoomId) return;
+    const send = () => {
+      this.holdLastSent = performance.now();
+      this.ws?.send(JSON.stringify({ type: 'hold', roomId: this.currentRoomId, ...h }));
+    };
+    if (this.holdPending) { clearTimeout(this.holdPending); this.holdPending = null; }
+    const wait = 66 - (performance.now() - this.holdLastSent);
+    if (h.kind !== 'move' || wait <= 0) send();
+    else this.holdPending = setTimeout(() => { this.holdPending = null; send(); }, wait);
+  }
 
   // Heartbeat & Auto-reconnect
   private pingInterval: any = null;
@@ -697,6 +714,11 @@ class MultiplayerService {
             this.pendingIceCandidates.push(msg.data);
           }
         }
+        break;
+      }
+
+      case 'opponent_hold': {
+        this.callbacks.onOpponentHold?.(msg);
         break;
       }
 

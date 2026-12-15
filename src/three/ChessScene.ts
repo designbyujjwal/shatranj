@@ -40,6 +40,9 @@ export interface PieceMeshObject extends THREE.Group {
   };
 }
 
+/** A carried piece, streamed live between duel players */
+export type HoldUpdate = { kind: 'lift' | 'move' | 'end'; square: Square; x: number; z: number };
+
 export class ChessSceneManager {
   private container: HTMLElement;
   private scene: THREE.Scene;
@@ -781,6 +784,7 @@ export class ChessSceneManager {
    * transform, original non-transparent material, and resting shadow.
    */
   private resetPieceToSquare(piece: PieceMeshObject, sq: Square) {
+    if (this.rivalHold?.piece === piece && this.rivalHold.square !== sq) this.clearRivalHold(false);
     if (piece === this.matedKing) { piece.userData.square = sq; return; }   // the checkmated king stays where it fell
     if (piece === this.grabbedPiece) {
       piece.userData.square = sq;
@@ -1216,13 +1220,16 @@ export class ChessSceneManager {
 
     // 5. Setup 3D Trajectory & Duration (Fluid, Smooth, Elegant Movement)
     movingPiece.userData.isAnimating = true;
-    const startPos = this.squareToWorldPos(from);
+    // The rival was already carrying it (seen live): it lands from where it hovers instead of starting over
+    const fromHold = this.rivalHold?.piece === movingPiece ? movingPiece.position.clone() : null;
+    if (fromHold) this.clearRivalHold(false);
+    const startPos = fromHold ?? this.squareToWorldPos(from);
     const endPos = this.squareToWorldPos(to);
     const distance = startPos.distanceTo(endPos);
 
     // Balanced smooth speed: crisp, elegant glide with zero jerk (380ms - 620ms)
-    const duration = Math.max(380, Math.min(620, 320 + distance * 45));
-    const arcHeight = 0.45 + Math.min(0.35, distance * 0.08);
+    const duration = fromHold ? 300 : Math.max(380, Math.min(620, 320 + distance * 45));
+    const arcHeight = fromHold ? 0.12 : 0.45 + Math.min(0.35, distance * 0.08);
     const startTime = performance.now();
     let captureTriggered = false;
     const triggerCaptures = () => {
@@ -1256,7 +1263,7 @@ export class ChessSceneManager {
 
       // Parabolic vertical arc (peaks at progress = 0.5) with soft sine envelope
       const verticalArcFactor = Math.pow(Math.sin(progress * Math.PI), 0.88);
-      const currY = 0.08 + verticalArcFactor * arcHeight;
+      const currY = (fromHold ? fromHold.y + (0.08 - fromHold.y) * ease : 0.08) + verticalArcFactor * arcHeight;
 
       movingPiece!.position.set(currX, currY, currZ);
 
@@ -2296,6 +2303,7 @@ export class ChessSceneManager {
     if (candidatePiece) {
       this.grabbedPiece = candidatePiece;
       candidatePiece.userData.isGrabbed = true;
+      this.emitHold('lift', candidatePiece);
       candidatePiece.userData.originalPos = candidatePiece.position.clone();
       candidatePiece.userData.originalPos.y = 0.08;
 
@@ -2369,6 +2377,7 @@ export class ChessSceneManager {
         this.hoveredTile = activeSquare;
         this.updateHoverAffordance(activeSquare);
       }
+      this.emitHold('move', this.grabbedPiece);
     }
   }
 
@@ -2492,6 +2501,7 @@ export class ChessSceneManager {
       this.animateSnapBack(piece, piece.userData.originalPos);
     }
 
+    this.emitHold('end', piece, fromSquare);
     // Cleanup drag state
     this.clearValidMoveDots();
     if (this.hoverIndicatorMesh) this.hoverIndicatorMesh.visible = false;
@@ -2997,6 +3007,85 @@ export class ChessSceneManager {
     requestAnimationFrame(step);
   }
 
+  /** The local player's carried piece, for the rival to see live: lifted, moving over the board, set down or put back */
+  private onLocalHoldCallback?: (h: HoldUpdate) => void;
+  public setOnLocalHold(cb: (h: HoldUpdate) => void) { this.onLocalHoldCallback = cb; }
+  private emitHold(kind: HoldUpdate['kind'], piece: PieceMeshObject, square: Square = piece.userData.square) {
+    if (this.practiceChess || !this.onLocalHoldCallback || !square) return;   // the lesson's pawn is not the game
+    this.onLocalHoldCallback({ kind, square, x: +piece.position.x.toFixed(3), z: +piece.position.z.toFixed(3) });
+  }
+
+  /** The rival's carried piece, shown live: it rises, follows their hand and lights the square under it */
+  private rivalHold: { piece: PieceMeshObject; square: Square; home: THREE.Vector3; target: THREE.Vector3; seen: number; endedAt: number } | null = null;
+  private rivalGlow: THREE.Mesh | null = null;
+  public showRivalHold(h: HoldUpdate) {
+    if (this.practiceChess || this.matedKing) return;
+    const now = performance.now();
+    if (h.kind === 'lift') {
+      if (this.rivalHold) this.clearRivalHold(true);
+      const piece = Array.from(this.pieceObjects.values()).find((p) => p.userData.square === h.square && !p.userData.isGrabbed && !p.userData.isAnimating);
+      if (!piece) return;
+      this.rivalHold = { piece, square: h.square, home: this.squareToWorldPos(h.square), target: new THREE.Vector3(h.x, this.PIECE_LIFT_HEIGHT, h.z), seen: now, endedAt: 0 };
+      soundEffects.playLiftSound();
+      return;
+    }
+    const hold = this.rivalHold;
+    if (!hold || hold.square !== h.square) return;
+    hold.seen = now;
+    if (h.kind === 'move') hold.target.set(h.x, this.PIECE_LIFT_HEIGHT, h.z);
+    else hold.endedAt = now;   // set down: the move (if any) follows at once; otherwise it goes home
+  }
+
+  private clearRivalHold(goHome: boolean) {
+    const hold = this.rivalHold;
+    if (!hold) return;
+    this.rivalHold = null;
+    if (this.rivalGlow) this.rivalGlow.visible = false;
+    if (goHome && hold.piece.userData.square === hold.square && !hold.piece.userData.isAnimating) {
+      hold.piece.userData.originalPos = hold.home.clone();
+      this.animateSnapBack(hold.piece, hold.home.clone());
+    }
+  }
+
+  private stepRivalHold() {
+    const hold = this.rivalHold;
+    if (!hold) return;
+    const now = performance.now();
+    // Put back (no move followed the set-down), or the connection went quiet: home it goes
+    if ((hold.endedAt && now - hold.endedAt > 700) || now - hold.seen > 3000) { this.clearRivalHold(true); return; }
+    const p = hold.piece;
+    if (p.userData.isAnimating) return;
+    const vx = hold.target.x - p.position.x, vz = hold.target.z - p.position.z;
+    p.position.x += vx * 0.22;
+    p.position.z += vz * 0.22;
+    p.position.y += (hold.target.y - p.position.y) * 0.18;
+    p.rotation.z = -vx * 0.06;
+    p.rotation.x = vz * 0.06;
+    const shadow = p.userData.shadowPlane;
+    if (shadow) {
+      shadow.position.set(p.position.x, 0.082, p.position.z);
+      shadow.visible = true;
+      const elevation = Math.max(0, (p.position.y - 0.08) / (this.PIECE_LIFT_HEIGHT - 0.08));
+      shadow.scale.setScalar(0.95 + elevation * 1.35);
+      (shadow.material as THREE.MeshBasicMaterial).opacity = Math.max(0.18, 0.65 * (1.0 - elevation * 0.48));
+    }
+    // A soft gold glow on the square under the rival's piece
+    if (!this.rivalGlow && this.hoverIndicatorMesh) {
+      const mat = new THREE.MeshBasicMaterial({ color: 0xd9a441, transparent: true, opacity: 0.32, depthWrite: false });
+      this.rivalGlow = new THREE.Mesh(this.hoverIndicatorMesh.geometry, mat);
+      this.rivalGlow.renderOrder = this.hoverIndicatorMesh.renderOrder;
+      this.scene.add(this.rivalGlow);
+    }
+    if (this.rivalGlow) {
+      const sq = this.worldPosToSquare(new THREE.Vector3(p.position.x, 0, p.position.z));
+      if (sq) {
+        const at = this.squareToWorldPos(sq);
+        this.rivalGlow.position.set(at.x, 0.0815, at.z);
+        this.rivalGlow.visible = true;
+      } else this.rivalGlow.visible = false;
+    }
+  }
+
   public isPieceLifted(): boolean {
     return this.grabbedPiece !== null;
   }
@@ -3065,6 +3154,8 @@ export class ChessSceneManager {
       this.currentCameraLookAt.lerp(this.targetCameraLookAt, 0.06);
       this.camera.lookAt(this.currentCameraLookAt);
     }
+
+    this.stepRivalHold();
 
     // Check indicator pulse
     if (this.checkHighlightMesh && this.checkHighlightMesh.visible) {

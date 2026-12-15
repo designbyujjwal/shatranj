@@ -10,7 +10,7 @@ import type {
   MoveRecord,
   PieceType,
 } from './types';
-import { ChessSceneManager } from './three/ChessScene';
+import { ChessSceneManager, type HoldUpdate } from './three/ChessScene';
 import type { StudySelection, StudyOrder } from './three/study/studyWorld';
 import { handTracker } from './services/handTracking';
 import { calculateBotMove } from './services/aiBot';
@@ -355,6 +355,9 @@ export default function App() {
     }
 
     manager.setOnPieceDropped(handleBoardDrop);
+
+    // Online, the piece this player carries is streamed to the rival as it moves (offline there is no room: nothing is sent)
+    manager.setOnLocalHold((h) => multiplayer.sendHold(h));
 
     manager.setOnHoverChange((hover) => {
       if (hover) {
@@ -728,6 +731,7 @@ export default function App() {
         setLocalStream(stream);
       },
       onOpponentLesson: (inLesson) => setRivalInLesson(inLesson),
+      onOpponentHold: (h) => sceneManagerRef.current?.showRivalHold(h as HoldUpdate),
       onOpponentMediaState: (data) => {
         setMultiplayerState((prev) => ({
           ...prev,

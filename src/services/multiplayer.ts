@@ -258,9 +258,27 @@ class MultiplayerService {
       const kind = tr.receiver.track.kind;
       const track = kind === 'audio' ? stream.getAudioTracks()[0] : stream.getVideoTracks()[0];
       if (track && tr.sender.track !== track) {
-        tr.sender.replaceTrack(track).catch((err) => console.warn('[Multiplayer] replaceTrack error:', err));
+        tr.sender.replaceTrack(track)
+          .then(() => { if (kind === 'video') this.capCallVideo(tr.sender); })
+          .catch((err) => console.warn('[Multiplayer] replaceTrack error:', err));
       }
     });
+  }
+
+  /**
+   * The call's video is shown on small cards: about 480 px wide at 20 frames a second and at most 350 kbit/s is plenty,
+   * and it keeps a relayed call (which is metered both ways) to a fifth of what an uncapped 640 px, 30 fps stream uses.
+   * The hand tracker keeps its full camera; only what is sent is scaled down.
+   */
+  private capCallVideo(sender: RTCRtpSender) {
+    const params = sender.getParameters();
+    if (!params.encodings?.length) return;   // not negotiated yet: applied again once the call connects
+    const width = sender.track?.getSettings().width || 640;
+    const enc = params.encodings[0];
+    enc.maxBitrate = 350_000;
+    enc.maxFramerate = 20;
+    enc.scaleResolutionDownBy = Math.max(1, width / 480);
+    sender.setParameters(params).catch((err) => console.warn('[Multiplayer] video cap notice:', err));
   }
 
   /**
@@ -488,6 +506,9 @@ class MultiplayerService {
 
     pc.onconnectionstatechange = () => {
       console.log('[Multiplayer] Peer connection state:', pc.connectionState);
+      if (pc.connectionState === 'connected') {
+        pc.getTransceivers().forEach((tr) => { if (tr.sender.track?.kind === 'video') this.capCallVideo(tr.sender); });
+      }
       if (pc.connectionState === 'failed') {
         try {
           pc.restartIce();

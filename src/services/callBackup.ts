@@ -3,13 +3,13 @@
  * no relay is available), video and voice travel through the duel server's WebSocket instead, which already works
  * for both players because the game itself uses it.
  *
- * Video: small JPEG frames (320×240, about 6 a second). Voice: 16 kHz mono PCM in 100 ms chunks.
+ * Video: small JPEG frames (320×240, about 8 a second). Voice: 16 kHz mono PCM in 100 ms chunks.
  * The receiving side turns them back into a normal MediaStream, so the video card shows it like any call.
  */
 
-const FRAME_W = 320, FRAME_H = 240, FRAME_MS = 160, JPEG_Q = 0.55;
+const FRAME_W = 320, FRAME_H = 240, FRAME_MS = 125, JPEG_Q = 0.5;   // about 8 frames a second
 const VOICE_RATE = 16000;
-const MAX_BUFFERED = 256 * 1024;   // skip a frame rather than queue behind a slow connection
+const MAX_BUFFERED = 32 * 1024;   // about 3 frames: a frame is skipped rather than queued, so the picture never falls behind
 
 type Send = (type: 'relay_video' | 'relay_audio', data: string) => boolean;
 

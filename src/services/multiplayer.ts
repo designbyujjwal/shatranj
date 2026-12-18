@@ -128,6 +128,8 @@ class MultiplayerService {
     () => this.ws?.bufferedAmount ?? 0,
   );
   private backupWatch: ReturnType<typeof setTimeout> | null = null;
+  private iceRestarts = 0;   // a direct call that keeps failing is retried twice, then the backup route carries it
+  private reported = new Set<string>();   // one report per reason per call
   private messageQueue: Promise<void> = Promise.resolve();
   private relayIce: RTCIceServer[] = [];
   private mediaPromise: Promise<MediaStream | null> | null = null;
@@ -314,6 +316,8 @@ class MultiplayerService {
 
   /** A short account of how the call tried to connect, written to the duel server's log */
   private async reportCall(pc: RTCPeerConnection, reason: string) {
+    if (this.reported.has(reason)) return;
+    this.reported.add(reason);
     try {
       const stats = await pc.getStats();
       const local: Record<string, number> = {}, remote: Record<string, number> = {};
@@ -479,6 +483,8 @@ class MultiplayerService {
       ? { iceServers: [], iceTransportPolicy: 'relay' }
       : { ...RTC_CONFIG, iceServers: [...RTC_CONFIG.iceServers!, ...this.relayIce] });
     this.pc = pc;
+    this.iceRestarts = 0;
+    this.reported.clear();
     this.armBackup(pc, 10000);
 
     // Create low-latency P2P DataChannel for real-time move sync
@@ -578,9 +584,12 @@ class MultiplayerService {
       if (pc.connectionState === 'disconnected' || pc.connectionState === 'failed') this.armBackup(pc, 6000);
       if (pc.connectionState === 'failed') {
         this.reportCall(pc, 'failed');
-        try {
-          pc.restartIce();
-        } catch {}
+        if (this.iceRestarts < 2) {
+          this.iceRestarts++;
+          try {
+            pc.restartIce();
+          } catch {}
+        }
       }
     };
 

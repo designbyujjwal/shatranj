@@ -12,3 +12,26 @@ services:
     envVars:
       - key: NODE_VERSION
         value: "22"
+
+  # The same duel server in Singapore, close to players in India: about a quarter of the round trip to Oregon.
+  # Secret values are entered in the Render dashboard (sync: false keeps them out of this file).
+  - type: web
+    name: shatranj-duel   # https://shatranj-duel.onrender.com (Render adds a suffix if the name is taken)
+    runtime: node
+    region: singapore
+    plan: free
+    branch: main
+    buildCommand: npm install && npm run build
+    startCommand: npm start
+    healthCheckPath: /
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: SUPABASE_SECRET_KEY
+        sync: false
+      - key: TURN_URLS
+        value: turn:global.relay.metered.ca:80,turn:global.relay.metered.ca:80?transport=tcp,turn:global.relay.metered.ca:443,turns:global.relay.metered.ca:443?transport=tcp
+      - key: TURN_USERNAME
+        sync: false
+      - key: TURN_CREDENTIAL
+        sync: false

@@ -1,3 +1,4 @@
+import { CallBackup } from './callBackup';
 import type { Square } from 'chess.js';
 import type { PieceColor, MoveRecord, OnlineOpponent } from '../types';
 import { duelSocketUrl, duelApiUrl } from './duelServer';
@@ -115,6 +116,18 @@ class MultiplayerService {
   private ignoreOffer = false;
   private isPolite = false;
   private pendingIceCandidates: RTCIceCandidateInit[] = [];
+  // Relay servers are asked for on joining; a call waits (briefly) for the answer so a working relay is not missed
+  private relayReady: Promise<unknown> = Promise.resolve();
+  // The backup route: video and voice through the duel server when the direct call cannot connect
+  private backup = new CallBackup(
+    (type, d) => {
+      if (this.ws?.readyState !== WebSocket.OPEN || !this.currentRoomId) return false;
+      this.ws.send(JSON.stringify({ type, roomId: this.currentRoomId, d }));
+      return true;
+    },
+    () => this.ws?.bufferedAmount ?? 0,
+  );
+  private backupWatch: ReturnType<typeof setTimeout> | null = null;
   private messageQueue: Promise<void> = Promise.resolve();
   private relayIce: RTCIceServer[] = [];
   private mediaPromise: Promise<MediaStream | null> | null = null;
@@ -151,6 +164,7 @@ class MultiplayerService {
     if (this.pc) {
       this.attachLocalTracksToPC(stream);
     }
+    if (this.backup.isSending()) { this.backup.stop(); this.backup.start(stream); }
     // The camera came first (hand tracking): the call still needs the voice, so ask for the microphone on its own
     if (!stream.getAudioTracks().length && this.currentRoomId) this.addMicrophone();
   }
@@ -169,6 +183,7 @@ class MultiplayerService {
         this.localStream = merged;
         this.callbacks.onLocalStream?.(merged);
         this.attachLocalTracksToPC(merged);
+        if (this.backup.isSending()) { this.backup.stop(); this.backup.start(merged); }
         this.broadcastMediaState();   // the rival's card shows the microphone as on
       })
       .catch((err) => console.warn('[Multiplayer] No microphone for the call:', err))
@@ -281,6 +296,42 @@ class MultiplayerService {
     sender.setParameters(params).catch((err) => console.warn('[Multiplayer] video cap notice:', err));
   }
 
+  private waitForRelays() {
+    return Promise.race([this.relayReady, new Promise((r) => setTimeout(r, 3000))]);
+  }
+
+  /** If the direct call is not up after this long, the backup route carries video and voice */
+  private armBackup(pc: RTCPeerConnection, afterMs: number) {
+    if (this.backupWatch) clearTimeout(this.backupWatch);
+    this.backupWatch = setTimeout(() => {
+      this.backupWatch = null;
+      if (this.pc !== pc || pc.connectionState === 'connected') return;
+      console.log('[Multiplayer] Direct call not connected: using the backup route through the duel server');
+      this.backup.start(this.localStream);
+      this.reportCall(pc, 'backup');
+    }, afterMs);
+  }
+
+  /** A short account of how the call tried to connect, written to the duel server's log */
+  private async reportCall(pc: RTCPeerConnection, reason: string) {
+    try {
+      const stats = await pc.getStats();
+      const local: Record<string, number> = {}, remote: Record<string, number> = {};
+      let pair = '';
+      stats.forEach((r: any) => {
+        if (r.type === 'local-candidate') local[`${r.candidateType}/${r.protocol}${r.relayProtocol ? '/' + r.relayProtocol : ''}`] = (local[`${r.candidateType}/${r.protocol}${r.relayProtocol ? '/' + r.relayProtocol : ''}`] || 0) + 1;
+        if (r.type === 'remote-candidate') remote[`${r.candidateType}/${r.protocol}`] = (remote[`${r.candidateType}/${r.protocol}`] || 0) + 1;
+        if (r.type === 'candidate-pair' && r.nominated) pair = r.state;
+      });
+      if (this.ws?.readyState === WebSocket.OPEN) {
+        this.ws.send(JSON.stringify({
+          type: 'call_report', roomId: this.currentRoomId,
+          data: { reason, connection: pc.connectionState, ice: pc.iceConnectionState, relays: this.relayIce.length, local, remote, pair, ua: navigator.userAgent.slice(0, 120) },
+        }));
+      }
+    } catch { /* stats unavailable */ }
+  }
+
   /**
    * Connect to WebSocket server and join room
    */
@@ -293,7 +344,7 @@ class MultiplayerService {
     this.currentRoomId = roomId;
     this.isIntentionalDisconnect = false;
     this.lastJoinParams = { roomId, playerName, preferredSide, controlMode };
-    loadRelayServers().then((servers) => { this.relayIce = servers; });
+    this.relayReady = loadRelayServers().then((servers) => { this.relayIce = servers; });
 
     // Start local camera media in parallel
     this.ensureLocalMedia().catch((err) => {
@@ -420,8 +471,15 @@ class MultiplayerService {
 
     console.log(`[Multiplayer] Initializing WebRTC Peer Connection (isPolite: ${this.isPolite})`);
 
-    const pc = new RTCPeerConnection({ ...RTC_CONFIG, iceServers: [...RTC_CONFIG.iceServers!, ...this.relayIce] });
+    // Development only: localStorage 'shatranj_test_no_direct' blocks every direct route, as a strict network does,
+    // so the backup route can be tried on one computer
+    let blockDirect = false;
+    try { blockDirect = !!(import.meta as any).env?.DEV && !!localStorage.getItem('shatranj_test_no_direct'); } catch { /* no storage */ }
+    const pc = new RTCPeerConnection(blockDirect
+      ? { iceServers: [], iceTransportPolicy: 'relay' }
+      : { ...RTC_CONFIG, iceServers: [...RTC_CONFIG.iceServers!, ...this.relayIce] });
     this.pc = pc;
+    this.armBackup(pc, 10000);
 
     // Create low-latency P2P DataChannel for real-time move sync
     if (!this.isPolite) {
@@ -506,10 +564,20 @@ class MultiplayerService {
 
     pc.onconnectionstatechange = () => {
       console.log('[Multiplayer] Peer connection state:', pc.connectionState);
+      if (this.pc !== pc) return;
       if (pc.connectionState === 'connected') {
         pc.getTransceivers().forEach((tr) => { if (tr.sender.track?.kind === 'video') this.capCallVideo(tr.sender); });
+        // The direct call works: the backup route stands down and the card shows the full-quality call
+        if (this.backupWatch) { clearTimeout(this.backupWatch); this.backupWatch = null; }
+        this.backup.stop();
+        if (this.backup.isReceiving() || this.remoteStream) {
+          this.backup.resetReceiving();
+          if (this.remoteStream) this.callbacks.onRemoteStream?.(new MediaStream(this.remoteStream.getTracks()));
+        }
       }
+      if (pc.connectionState === 'disconnected' || pc.connectionState === 'failed') this.armBackup(pc, 6000);
       if (pc.connectionState === 'failed') {
+        this.reportCall(pc, 'failed');
         try {
           pc.restartIce();
         } catch {}
@@ -588,6 +656,7 @@ class MultiplayerService {
         ]);
 
         if (msg.opponent && msg.opponent.connected) {
+          await this.waitForRelays();
           this.setupPeerConnection();
         }
         break;
@@ -603,12 +672,15 @@ class MultiplayerService {
           new Promise((r) => setTimeout(r, 1200)),
         ]);
 
+        await this.waitForRelays();
         this.setupPeerConnection();
         break;
       }
 
       case 'player_left': {
         this.callbacks.onPlayerLeft?.(msg.side);
+        if (this.backupWatch) { clearTimeout(this.backupWatch); this.backupWatch = null; }
+        this.backup.dispose();
         this.pendingIceCandidates = [];
         this.remoteStream = null;
         this.callbacks.onRemoteStream?.(null);
@@ -678,7 +750,7 @@ class MultiplayerService {
           new Promise((r) => setTimeout(r, 800)),
         ]);
 
-        if (!this.pc) this.setupPeerConnection();
+        if (!this.pc) { await this.waitForRelays(); if (!this.pc) this.setupPeerConnection(); }
 
         const offer = msg.data;
         const offerCollision = this.makingOffer || this.pc!.signalingState !== 'stable';
@@ -735,6 +807,17 @@ class MultiplayerService {
             this.pendingIceCandidates.push(msg.data);
           }
         }
+        break;
+      }
+
+      // The rival's video and voice over the backup route (ignored once the direct call is up)
+      case 'opponent_relay_video':
+      case 'opponent_relay_audio': {
+        if (this.pc?.connectionState === 'connected' || typeof msg.d !== 'string') break;
+        const fresh = type === 'opponent_relay_video' ? this.backup.receiveVideo(msg.d) : this.backup.receiveAudio(msg.d);
+        if (fresh) this.callbacks.onRemoteStream?.(fresh);
+        // They cannot reach us directly either way: send ours by the same route
+        if (!this.backup.isSending() && this.localStream) this.backup.start(this.localStream);
         break;
       }
 
@@ -963,6 +1046,8 @@ class MultiplayerService {
    */
   public leaveRoom() {
     this.isIntentionalDisconnect = true;
+    if (this.backupWatch) { clearTimeout(this.backupWatch); this.backupWatch = null; }
+    this.backup.dispose();
     this.lastJoinParams = null;
 
     if (this.reconnectTimer) {

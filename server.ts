@@ -670,6 +670,21 @@ async function startServer() {
           return;
         }
 
+        // The call's backup route: video frames and voice passed straight to the rival when their direct call cannot connect
+        if (type === 'relay_video' || type === 'relay_audio') {
+          const opponent = clientSide === 'w' ? room.black : clientSide === 'b' ? room.white : undefined;
+          if (typeof msg.d === 'string' && msg.d.length < 300_000 && opponent && opponent.ws.readyState === WebSocket.OPEN) {
+            opponent.ws.send(JSON.stringify({ type: type === 'relay_video' ? 'opponent_relay_video' : 'opponent_relay_audio', d: msg.d }));
+          }
+          return;
+        }
+
+        // How a player's call tried to connect: logged so failed calls can be diagnosed
+        if (type === 'call_report') {
+          console.log('[call-report]', JSON.stringify({ room: roomId, side: clientSide, ...(msg.data && typeof msg.data === 'object' ? msg.data : {}) }).slice(0, 2000));
+          return;
+        }
+
         // A piece being carried (lifted, moving, set down): passed straight to the rival so they see it live
         if (type === 'hold') {
           const opponent = clientSide === 'w' ? room.black : clientSide === 'b' ? room.white : undefined;
